@@ -1,1054 +1,1284 @@
-<!DOCTYPE html>
-<html lang="en" class="dark">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>FocusLock</title>
-
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-
-    <!-- Tone.js for Synthesized Alarm & Keypad Feedback (No external audio URLs) -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-
-    <!-- Google Font: Inter -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'system-ui', 'sans-serif'],
-                    },
-                    colors: {
-                        amoled: '#000000',
-                        surface: '#0f0f12',
-                        surface2: '#18181c',
-                        borderDark: '#26262c',
-                        mint: '#00e599',
-                        crimson: '#ff2d55'
-                    }
-                }
-            }
-        }
-    </script>
-
-    <style>
-        body {
-            font-family: 'Inter', sans-serif;
-            -webkit-tap-highlight-color: transparent;
-            overscroll-behavior-y: none;
-            user-select: none;
-        }
-
-        /* Shake animation on wrong PIN or blocked escape attempt */
-        @keyframes shake {
-            0%, 100% { transform: translateX(0); }
-            18%, 54% { transform: translateX(-12px); }
-            36%, 72% { transform: translateX(12px); }
-        }
-        .animate-shake {
-            animation: shake 0.38s cubic-bezier(.36,.07,.19,.97) both;
-        }
-
-        /* Subtle crimson breathing glow on lock emblem */
-        @keyframes crimsonPulse {
-            0%, 100% { box-shadow: 0 0 24px rgba(255, 45, 85, 0.3); }
-            50% { box-shadow: 0 0 48px rgba(255, 45, 85, 0.65); }
-        }
-        .lock-pulse {
-            animation: crimsonPulse 2s infinite ease-in-out;
-        }
-
-        /* Clean scrollbar hiding */
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-    </style>
-</head>
-<body class="bg-zinc-100 dark:bg-amoled text-zinc-950 dark:text-white min-h-screen flex justify-center transition-colors duration-200">
-
-    <!-- Main Mobile App Container -->
-    <div id="appShell" class="w-full max-w-md min-h-screen flex flex-col bg-white dark:bg-amoled relative border-x border-zinc-200 dark:border-borderDark/70 overflow-x-hidden">
-
-        <!-- Top Minimal Header -->
-        <header class="px-5 pt-5 pb-4 flex items-center justify-between border-b border-zinc-200/80 dark:border-borderDark/80 bg-white/90 dark:bg-amoled/90 backdrop-blur-md sticky top-0 z-20">
-            <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-zinc-950 dark:bg-white flex items-center justify-center shadow-sm">
-                    <svg class="w-5 h-5 text-white dark:text-black" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-                    </svg>
-                </div>
-                <div>
-                    <h1 class="text-lg font-extrabold tracking-tight leading-none">FocusLock</h1>
-                    <p class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mt-1">Strict Time & PIN Guard</p>
-                </div>
-            </div>
-
-            <div class="flex items-center gap-2">
-                <!-- Light / AMOLED Theme Toggle -->
-                <button onclick="toggleTheme()" aria-label="Toggle Theme" class="p-2.5 rounded-xl bg-zinc-100 dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-zinc-700 dark:text-zinc-300 active:scale-95 transition">
-                    <svg id="themeIconSun" class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
-                    </svg>
-                    <svg id="themeIconMoon" class="w-4 h-4 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
-                    </svg>
-                </button>
-
-                <!-- PIN Setup / Change Pill -->
-                <button onclick="openPinModal()" class="px-3.5 py-2.5 rounded-xl bg-zinc-100 dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-bold flex items-center gap-2 active:scale-95 transition">
-                    <span id="pinStatusDot" class="w-2 h-2 rounded-full bg-crimson"></span>
-                    <span id="pinStatusText">Set PIN</span>
-                </button>
-            </div>
-        </header>
-
-        <!-- Toast Container (Replaces alert/confirm) -->
-        <div id="toastContainer" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm pointer-events-none flex flex-col gap-2"></div>
-
-        <!-- Main Scrollable Area -->
-        <main class="flex-1 px-5 pt-5 pb-24 overflow-y-auto no-scrollbar">
-
-            <!-- ================= TAB 1: TIMER ================= -->
-            <section id="tab-timer" class="space-y-5">
-
-                <!-- Missing PIN Prompt Banner -->
-                <div id="noPinBanner" class="p-4 rounded-2xl bg-crimson/10 border border-crimson/30 flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-xl bg-crimson/20 text-crimson flex items-center justify-center shrink-0">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"/>
-                            </svg>
-                        </div>
-                        <div>
-                            <p class="text-xs font-bold text-crimson">Pehle Lock PIN Banayein</p>
-                            <p class="text-[11px] text-zinc-600 dark:text-zinc-400">Unlock karne ke liye PIN zaroori hai.</p>
-                        </div>
-                    </div>
-                    <button onclick="openPinModal()" class="px-3.5 py-2 rounded-xl bg-crimson text-white text-xs font-bold shrink-0 active:scale-95 transition">
-                        Set PIN
-                    </button>
-                </div>
-
-                <!-- IDLE STATE: Timer Configuration -->
-                <div id="timerSetupView" class="space-y-5">
-
-                    <!-- Time Picker Card -->
-                    <div class="p-5 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark space-y-5">
-                        <div class="flex items-center justify-between">
-                            <span class="text-[11px] font-bold uppercase tracking-widest text-zinc-500 dark:text-zinc-400">Set Usage Limit</span>
-                            <span id="selectedDurationPreview" class="text-xs font-extrabold text-emerald-600 dark:text-mint bg-emerald-500/10 dark:bg-mint/10 px-3 py-1 rounded-full">15 Min</span>
-                        </div>
-
-                        <!-- Hours : Minutes : Seconds Wheels -->
-                        <div class="grid grid-cols-3 gap-3 text-center">
-                            <!-- Hours -->
-                            <div class="bg-white dark:bg-amoled rounded-2xl p-2.5 border border-zinc-200 dark:border-borderDark flex flex-col items-center">
-                                <button type="button" onclick="adjustTime('hours', 1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
-                                </button>
-                                <input id="inputHours" type="number" min="0" max="23" value="0" oninput="syncDurationPreview()" class="w-full bg-transparent text-center text-3xl font-black tabular-nums focus:outline-none my-1">
-                                <button type="button" onclick="adjustTime('hours', -1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
-                                </button>
-                                <span class="text-[10px] font-bold tracking-widest text-zinc-400 mt-1">HR</span>
-                            </div>
-
-                            <!-- Minutes -->
-                            <div class="bg-white dark:bg-amoled rounded-2xl p-2.5 border border-zinc-200 dark:border-borderDark flex flex-col items-center">
-                                <button type="button" onclick="adjustTime('minutes', 1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
-                                </button>
-                                <input id="inputMinutes" type="number" min="0" max="59" value="15" oninput="syncDurationPreview()" class="w-full bg-transparent text-center text-3xl font-black tabular-nums focus:outline-none my-1">
-                                <button type="button" onclick="adjustTime('minutes', -1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
-                                </button>
-                                <span class="text-[10px] font-bold tracking-widest text-zinc-400 mt-1">MIN</span>
-                            </div>
-
-                            <!-- Seconds -->
-                            <div class="bg-white dark:bg-amoled rounded-2xl p-2.5 border border-zinc-200 dark:border-borderDark flex flex-col items-center">
-                                <button type="button" onclick="adjustTime('seconds', 5)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
-                                </button>
-                                <input id="inputSeconds" type="number" min="0" max="59" value="0" oninput="syncDurationPreview()" class="w-full bg-transparent text-center text-3xl font-black tabular-nums focus:outline-none my-1">
-                                <button type="button" onclick="adjustTime('seconds', -5)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
-                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
-                                </button>
-                                <span class="text-[10px] font-bold tracking-widest text-zinc-400 mt-1">SEC</span>
-                            </div>
-                        </div>
-
-                        <!-- Quick Presets -->
-                        <div class="grid grid-cols-3 gap-2">
-                            <button type="button" onclick="applyPreset(0, 0, 10)" class="py-2.5 rounded-xl bg-emerald-500/10 dark:bg-mint/10 border border-emerald-500/30 dark:border-mint/30 text-emerald-700 dark:text-mint text-xs font-bold active:scale-95 transition">⚡ 10 Sec</button>
-                            <button type="button" onclick="applyPreset(0, 1, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">1 Min</button>
-                            <button type="button" onclick="applyPreset(0, 5, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">5 Min</button>
-                            <button type="button" onclick="applyPreset(0, 15, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">15 Min</button>
-                            <button type="button" onclick="applyPreset(0, 30, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">30 Min</button>
-                            <button type="button" onclick="applyPreset(1, 0, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">1 Hour</button>
-                        </div>
-                    </div>
-
-                    <!-- Security Options -->
-                    <div class="p-4 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark space-y-3">
-                        <label class="flex items-center justify-between cursor-pointer py-1">
-                            <div>
-                                <p class="text-sm font-bold">Alarm Sound & Vibration</p>
-                                <p class="text-xs text-zinc-500 dark:text-zinc-400">Time up hone par loud alert bajega</p>
-                            </div>
-                            <input id="optSound" type="checkbox" checked class="w-5 h-5 accent-emerald-500 rounded cursor-pointer">
-                        </label>
-
-                        <div class="h-px bg-zinc-200 dark:bg-borderDark"></div>
-
-                        <label class="flex items-center justify-between cursor-pointer py-1">
-                            <div>
-                                <p class="text-sm font-bold">Strict Guard (Back & Reload Trap)</p>
-                                <p class="text-xs text-zinc-500 dark:text-zinc-400">Back button ya refresh se lock nahi hatega</p>
-                            </div>
-                            <input id="optStrict" type="checkbox" checked class="w-5 h-5 accent-emerald-500 rounded cursor-pointer">
-                        </label>
-                    </div>
-
-                    <!-- Primary Start CTA -->
-                    <button id="startTimerBtn" onclick="startTimer()" class="w-full py-4 rounded-2xl bg-zinc-950 dark:bg-mint text-white dark:text-black font-extrabold text-base tracking-tight shadow-lg flex items-center justify-center gap-2.5 active:scale-[0.98] transition">
-                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-                        </svg>
-                        <span>Start Focus Lock</span>
-                    </button>
-                </div>
-
-                <!-- RUNNING STATE: Live Minimal Countdown -->
-                <div id="timerRunningView" class="hidden space-y-5">
-                    <div class="p-6 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark flex flex-col items-center text-center">
-                        <span class="px-3.5 py-1 rounded-full bg-emerald-500/15 dark:bg-mint/15 text-emerald-700 dark:text-mint text-[11px] font-bold uppercase tracking-wider flex items-center gap-2 mb-6">
-                            <span class="w-2 h-2 rounded-full bg-emerald-500 dark:bg-mint animate-ping"></span>
-                            Lock Armed
-                        </span>
-
-                        <!-- Circular Progress Ring -->
-                        <div class="relative w-60 h-60 flex items-center justify-center">
-                            <svg class="w-full h-full -rotate-90" viewBox="0 0 220 220">
-                                <circle cx="110" cy="110" r="96" fill="none" class="stroke-zinc-200 dark:stroke-surface2" stroke-width="10"/>
-                                <circle id="progressRing" cx="110" cy="110" r="96" fill="none" stroke="#00e599" stroke-width="10" stroke-linecap="round" stroke-dasharray="603.18" stroke-dashoffset="0" class="transition-all duration-300"/>
-                            </svg>
-                            <div class="absolute inset-0 flex flex-col items-center justify-center">
-                                <span id="countdownDisplay" class="text-4xl font-black tracking-tight tabular-nums">00:00:00</span>
-                                <span class="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 dark:text-zinc-400 mt-1.5">Remaining</span>
-                            </div>
-                        </div>
-
-                        <div class="w-full grid grid-cols-2 gap-3 mt-7">
-                            <button onclick="triggerLockImmediately()" class="py-3.5 px-3 rounded-2xl bg-crimson/15 border border-crimson/35 text-crimson text-xs font-extrabold active:scale-95 transition">
-                                Lock Now
-                            </button>
-                            <button onclick="openCancelModal()" class="py-3.5 px-3 rounded-2xl bg-zinc-200/80 dark:bg-surface2 border border-zinc-300 dark:border-borderDark text-xs font-extrabold active:scale-95 transition">
-                                Stop (PIN)
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ================= TAB 2: HISTORY ================= -->
-            <section id="tab-history" class="hidden space-y-4">
-                <div class="flex items-center justify-between">
-                    <div>
-                        <h2 class="text-base font-extrabold">Session History</h2>
-                        <p class="text-xs text-zinc-500 dark:text-zinc-400">Aapke completed lock timers</p>
-                    </div>
-                    <button onclick="clearHistory()" class="px-3 py-1.5 rounded-xl bg-zinc-100 dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-crimson transition">
-                        Clear
-                    </button>
-                </div>
-
-                <!-- Summary Stats -->
-                <div class="grid grid-cols-2 gap-3">
-                    <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark">
-                        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Total Locks</p>
-                        <p id="statTotalSessions" class="text-2xl font-black mt-1 tabular-nums">0</p>
-                    </div>
-                    <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark">
-                        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Total Time</p>
-                        <p id="statTotalTime" class="text-2xl font-black text-emerald-600 dark:text-mint mt-1 tabular-nums">0m</p>
-                    </div>
-                </div>
-
-                <!-- History Items -->
-                <div id="historyList" class="space-y-2.5"></div>
-            </section>
-
-        </main>
-
-        <!-- Clean 2-Tab Bottom Navigation -->
-        <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/95 dark:bg-amoled/95 backdrop-blur-lg border-t border-zinc-200 dark:border-borderDark px-6 py-2.5 grid grid-cols-2 gap-3 z-20">
-            <button onclick="switchTab('timer')" id="nav-timer" class="flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-950 dark:bg-white text-white dark:text-black text-xs font-extrabold transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                </svg>
-                <span>Timer</span>
-            </button>
-
-            <button onclick="switchTab('history')" id="nav-history" class="flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-100 dark:bg-surface2 text-zinc-600 dark:text-zinc-400 text-xs font-bold transition">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
-                </svg>
-                <span>History</span>
-            </button>
-        </nav>
-
-    </div>
-
-    <!-- ========================================================= -->
-    <!-- MODAL 1: SET / CHANGE NUMERIC PIN                         -->
-    <!-- ========================================================= -->
-    <div id="pinModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex items-center justify-center p-5">
-        <div class="w-full max-w-sm bg-white dark:bg-surface border border-zinc-200 dark:border-borderDark rounded-3xl p-6 shadow-2xl space-y-4">
-            <div class="flex items-center justify-between">
-                <h3 id="pinModalTitle" class="text-lg font-extrabold">Set Lock PIN</h3>
-                <button onclick="closePinModal()" class="p-2 rounded-xl bg-zinc-100 dark:bg-surface2 text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
-
-            <p class="text-xs text-zinc-500 dark:text-zinc-400">4 se 8 digits ka numeric PIN banayein. Lock screen sirf isi PIN se khulegi.</p>
-
-            <div id="oldPinGroup" class="hidden space-y-1.5">
-                <label class="text-xs font-bold text-zinc-600 dark:text-zinc-300">Purana PIN</label>
-                <input id="oldPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" class="w-full px-4 py-3 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-mint">
-            </div>
-
-            <div class="space-y-1.5">
-                <label class="text-xs font-bold text-zinc-600 dark:text-zinc-300">Naya PIN (Numbers Only)</label>
-                <input id="newPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" class="w-full px-4 py-3 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-mint">
-            </div>
-
-            <div class="space-y-1.5">
-                <label class="text-xs font-bold text-zinc-600 dark:text-zinc-300">Confirm PIN</label>
-                <input id="confirmPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" class="w-full px-4 py-3 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-mint">
-            </div>
-
-            <p id="pinModalError" class="hidden text-xs text-crimson font-bold text-center"></p>
-
-            <button onclick="savePin()" class="w-full py-3.5 rounded-2xl bg-zinc-950 dark:bg-mint text-white dark:text-black font-extrabold text-sm active:scale-95 transition">
-                Save PIN
-            </button>
-        </div>
-    </div>
-
-    <!-- ========================================================= -->
-    <!-- MODAL 2: STOP RUNNING TIMER (REQUIRES PIN)                -->
-    <!-- ========================================================= -->
-    <div id="cancelModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex items-center justify-center p-5">
-        <div class="w-full max-w-sm bg-white dark:bg-surface border border-zinc-200 dark:border-borderDark rounded-3xl p-6 shadow-2xl space-y-4">
-            <div class="flex items-center justify-between">
-                <h3 class="text-base font-extrabold">Stop Timer</h3>
-                <button onclick="closeCancelModal()" class="p-2 rounded-xl bg-zinc-100 dark:bg-surface2 text-zinc-500">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
-                </button>
-            </div>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400">Timer rokne ke liye apna PIN enter karein:</p>
-            <input id="cancelPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="Enter PIN" class="w-full px-4 py-3.5 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-crimson">
-            <p id="cancelError" class="hidden text-xs text-crimson font-bold text-center"></p>
-            <button onclick="confirmCancelTimer()" class="w-full py-3.5 rounded-2xl bg-crimson text-white font-extrabold text-sm active:scale-95 transition">
-                Verify & Stop
-            </button>
-        </div>
-    </div>
-
-    <!-- ========================================================= -->
-    <!-- FULL-SCREEN UN-DISMISSIBLE LOCK SCREEN WITH NATIVE PINPAD -->
-    <!-- ========================================================= -->
-    <div id="lockScreenOverlay" class="hidden fixed inset-0 z-50 bg-amoled text-white flex flex-col items-center justify-between px-6 py-8 select-none overflow-y-auto">
-
-        <!-- Subtle top crimson ambient light -->
-        <div class="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-80 h-40 bg-crimson/20 blur-3xl rounded-full"></div>
-
-        <!-- Top Lock Status & Info -->
-        <div id="lockHeaderBox" class="w-full max-w-xs flex flex-col items-center text-center mt-2 relative z-10">
-            <div class="w-16 h-16 rounded-full bg-crimson/15 border border-crimson/50 flex items-center justify-center lock-pulse mb-4">
-                <svg class="w-8 h-8 text-crimson" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
-                </svg>
-            </div>
-
-            <span class="px-3 py-1 rounded-full bg-crimson/20 text-crimson text-[10px] font-extrabold uppercase tracking-widest">Time Over • Locked</span>
-            <h2 class="text-2xl font-black tracking-tight mt-2.5">Enter PIN to Unlock</h2>
-            <p id="lockSubMsg" class="text-xs text-zinc-400 mt-1">Jab tak sahi PIN nahi dalenge, ye nahi hatega.</p>
-
-            <!-- PIN Dots Visualizer -->
-            <div id="pinDotsContainer" class="flex items-center justify-center gap-3.5 mt-6 h-8">
-                <!-- Dynamically filled dots -->
-            </div>
-
-            <!-- Inline Error / Trap Feedback -->
-            <p id="unlockErrorMsg" class="h-5 text-xs font-bold text-crimson mt-2"></p>
-        </div>
-
-        <!-- Native Android-Style Tactile 3x4 PIN Keypad -->
-        <div class="w-full max-w-xs grid grid-cols-3 gap-3.5 my-4 relative z-10">
-            <button type="button" onclick="keypadPress('1')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">1</button>
-            <button type="button" onclick="keypadPress('2')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">2</button>
-            <button type="button" onclick="keypadPress('3')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">3</button>
-
-            <button type="button" onclick="keypadPress('4')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">4</button>
-            <button type="button" onclick="keypadPress('5')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">5</button>
-            <button type="button" onclick="keypadPress('6')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">6</button>
-
-            <button type="button" onclick="keypadPress('7')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">7</button>
-            <button type="button" onclick="keypadPress('8')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">8</button>
-            <button type="button" onclick="keypadPress('9')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">9</button>
-
-            <!-- Backspace -->
-            <button type="button" onclick="keypadBackspace()" aria-label="Backspace" class="h-16 rounded-2xl bg-surface border border-borderDark/70 text-zinc-400 hover:text-white flex items-center justify-center active:scale-90 transition">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2M3 12l6.414 6.414a2 2 0 001.414.586H19a2 2 0 002-2V7a2 2 0 00-2-2h-8.172a2 2 0 00-1.414.586L3 12z"/>
-                </svg>
-            </button>
-
-            <!-- Zero -->
-            <button type="button" onclick="keypadPress('0')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">0</button>
-
-            <!-- Unlock Submit -->
-            <button type="button" onclick="verifyEnteredPin()" aria-label="Unlock" class="h-16 rounded-2xl bg-mint text-black flex items-center justify-center font-extrabold active:scale-90 transition">
-                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
-                </svg>
-            </button>
-        </div>
-
-        <!-- Bottom Footer Bar (Stats & Mute Only) -->
-        <div class="w-full max-w-xs flex items-center justify-between text-[11px] font-semibold text-zinc-500 pt-2 border-t border-borderDark/70 relative z-10">
-            <span id="attemptsStats">Wrong: 0 • Escapes: 0</span>
-            <button type="button" onclick="stopAlarmSound()" class="text-zinc-300 hover:text-white underline underline-offset-2">
-                Mute Sound
-            </button>
-        </div>
-    </div>
-
-    <script>
-        // ============================================================
-        // STORAGE KEYS & SAFE WRAPPER (Handles sandboxed iframes)
-        // ============================================================
-        const STORAGE_KEYS = {
-            PIN: 'focuslock_pin_v2',
-            LOCKED: 'focuslock_locked_v2',
-            END_TIME: 'focuslock_end_v2',
-            TOTAL_SEC: 'focuslock_total_v2',
-            HISTORY: 'focuslock_history_v2',
-            THEME: 'focuslock_theme_v2'
-        };
-
-        const memStore = {};
-        function safeGet(k) {
-            try { return localStorage.getItem(k); } catch { return memStore[k] || null; }
-        }
-        function safeSet(k, v) {
-            try { localStorage.setItem(k, v); } catch { memStore[k] = v; }
-        }
-        function safeRemove(k) {
-            try { localStorage.removeItem(k); } catch { delete memStore[k]; }
-        }
-
-        // Runtime State
-        let timerInterval = null;
-        let alarmInterval = null;
-        let wakeLockSentinel = null;
-        let synth = null;
-        let currentTotalSeconds = 0;
-        let enteredPinBuffer = '';
-        let failedAttempts = 0;
-        let escapeAttempts = 0;
-
-        // ============================================================
-        // INITIALIZATION & ANTI-BYPASS LISTENERS
-        // ============================================================
-        window.onload = function () {
-            initTheme();
-            updatePinUI();
-            syncDurationPreview();
-            renderHistory();
-            restorePersistedState();
-            setupAntiBypassTraps();
-        };
-
-        function setupAntiBypassTraps() {
-            // 1. Hardware/Browser Back Button Trap while locked
-            window.addEventListener('popstate', function () {
-                if (isLockedState()) {
-                    try { history.pushState({ locked: true }, '', location.href); } catch {}
-                    escapeAttempts++;
-                    updateAttemptsStats();
-                    triggerLockWarning('Back button disabled! Pehle PIN dalein.');
-                    startAlarmSound();
-                }
-            });
-
-            // 2. Visibility / App-Switch Detection while locked
-            document.addEventListener('visibilitychange', function () {
-                if (isLockedState() && document.visibilityState === 'visible') {
-                    escapeAttempts++;
-                    updateAttemptsStats();
-                    triggerLockWarning('Escape attempt detected! Sahi PIN dalein.');
-                    startAlarmSound();
-                    requestFullscreenSafe();
-                }
-            });
-
-            // 3. Keyboard support on lock screen & blocking Escape key
-            document.addEventListener('keydown', function (e) {
-                if (!isLockedState()) return;
-                if (e.key === 'Escape' || e.key === 'F12') {
-                    e.preventDefault();
-                    triggerLockWarning('PIN dale bina lock nahi hatega!');
-                } else if (/^[0-9]$/.test(e.key)) {
-                    keypadPress(e.key);
-                } else if (e.key === 'Backspace') {
-                    keypadBackspace();
-                } else if (e.key === 'Enter') {
-                    verifyEnteredPin();
-                }
-            });
-        }
-
-        function restorePersistedState() {
-            const wasLocked = safeGet(STORAGE_KEYS.LOCKED) === 'true';
-            const savedEnd = parseInt(safeGet(STORAGE_KEYS.END_TIME), 10);
-            const savedTotal = parseInt(safeGet(STORAGE_KEYS.TOTAL_SEC), 10);
-
-            if (wasLocked && getSavedPin()) {
-                activateLockScreen(false);
-                return;
-            }
-
-            if (savedEnd && savedTotal) {
-                if (savedEnd - Date.now() <= 0) {
-                    currentTotalSeconds = savedTotal;
-                    activateLockScreen(true);
-                } else {
-                    currentTotalSeconds = savedTotal;
-                    resumeTimerCountdown(savedEnd);
-                }
-            }
-        }
-
-        function getSavedPin() {
-            return safeGet(STORAGE_KEYS.PIN);
-        }
-
-        function isLockedState() {
-            return !document.getElementById('lockScreenOverlay').classList.contains('hidden');
-        }
-
-        // ============================================================
-        // THEME SWITCHER (AMOLED Pitch Black Default / Minimal Light)
-        // ============================================================
-        function initTheme() {
-            const saved = safeGet(STORAGE_KEYS.THEME);
-            if (saved === 'light') {
-                document.documentElement.classList.remove('dark');
-            } else {
-                document.documentElement.classList.add('dark');
-            }
-        }
-
-        function toggleTheme() {
-            const isDark = document.documentElement.classList.toggle('dark');
-            safeSet(STORAGE_KEYS.THEME, isDark ? 'dark' : 'light');
-        }
-
-        // ============================================================
-        // TOAST NOTIFICATIONS
-        // ============================================================
-        function showToast(msg, type = 'info') {
-            const box = document.getElementById('toastContainer');
-            const el = document.createElement('div');
-            const styles = {
-                success: 'bg-mint text-black border-mint',
-                error: 'bg-crimson text-white border-crimson',
-                info: 'bg-zinc-900 dark:bg-white text-white dark:text-black border-zinc-700'
-            };
-            el.className = `px-4 py-3 rounded-2xl border shadow-xl text-xs font-extrabold text-center transition-all duration-300 ${styles[type] || styles.info}`;
-            el.textContent = msg;
-            box.appendChild(el);
-            setTimeout(() => {
-                el.classList.add('opacity-0', '-translate-y-2');
-                setTimeout(() => el.remove(), 300);
-            }, 2500);
-        }
-
-        // ============================================================
-        // NAVIGATION (2 CLEAN TABS ONLY)
-        // ============================================================
-        function switchTab(tab) {
-            ['timer', 'history'].forEach(t => {
-                const sec = document.getElementById(`tab-${t}`);
-                const btn = document.getElementById(`nav-${t}`);
-                if (t === tab) {
-                    sec.classList.remove('hidden');
-                    btn.className = 'flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-950 dark:bg-white text-white dark:text-black text-xs font-extrabold transition';
-                } else {
-                    sec.classList.add('hidden');
-                    btn.className = 'flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-100 dark:bg-surface2 text-zinc-600 dark:text-zinc-400 text-xs font-bold transition';
-                }
-            });
-            if (tab === 'history') renderHistory();
-        }
-
-        // ============================================================
-        // PIN MANAGEMENT (Numeric Only, 4-8 Digits)
-        // ============================================================
-        function updatePinUI() {
-            const hasPin = Boolean(getSavedPin());
-            const dot = document.getElementById('pinStatusDot');
-            const txt = document.getElementById('pinStatusText');
-            const banner = document.getElementById('noPinBanner');
-
-            if (hasPin) {
-                dot.className = 'w-2 h-2 rounded-full bg-mint';
-                txt.textContent = 'Change PIN';
-                banner.classList.add('hidden');
-            } else {
-                dot.className = 'w-2 h-2 rounded-full bg-crimson';
-                txt.textContent = 'Set PIN';
-                banner.classList.remove('hidden');
-            }
-        }
-
-        function openPinModal() {
-            const hasPin = Boolean(getSavedPin());
-            document.getElementById('pinModalTitle').textContent = hasPin ? 'Change Lock PIN' : 'Set Lock PIN';
-            document.getElementById('oldPinGroup').classList.toggle('hidden', !hasPin);
-            document.getElementById('oldPinInput').value = '';
-            document.getElementById('newPinInput').value = '';
-            document.getElementById('confirmPinInput').value = '';
-            document.getElementById('pinModalError').classList.add('hidden');
-            document.getElementById('pinModal').classList.remove('hidden');
-        }
-
-        function closePinModal() {
-            document.getElementById('pinModal').classList.add('hidden');
-        }
-
-        function savePin() {
-            const existing = getSavedPin();
-            const oldVal = document.getElementById('oldPinInput').value.trim();
-            const newVal = document.getElementById('newPinInput').value.trim();
-            const confirmVal = document.getElementById('confirmPinInput').value.trim();
-            const err = document.getElementById('pinModalError');
-            err.classList.add('hidden');
-
-            if (existing && oldVal !== existing) {
-                err.textContent = 'Purana PIN galat hai.';
-                err.classList.remove('hidden');
-                return;
-            }
-            if (!/^\d{4,8}$/.test(newVal)) {
-                err.textContent = 'PIN me sirf 4 se 8 numbers (0-9) dalein.';
-                err.classList.remove('hidden');
-                return;
-            }
-            if (newVal !== confirmVal) {
-                err.textContent = 'Dono PIN match nahi kar rahe.';
-                err.classList.remove('hidden');
-                return;
-            }
-
-            safeSet(STORAGE_KEYS.PIN, newVal);
-            updatePinUI();
-            closePinModal();
-            showToast('Lock PIN save ho gaya!', 'success');
-        }
-
-        // ============================================================
-        // TIME SELECTION HELPERS
-        // ============================================================
-        function adjustTime(unit, delta) {
-            const cfg = {
-                hours: { id: 'inputHours', max: 23 },
-                minutes: { id: 'inputMinutes', max: 59 },
-                seconds: { id: 'inputSeconds', max: 59 }
-            }[unit];
-            const el = document.getElementById(cfg.id);
-            let v = (parseInt(el.value, 10) || 0) + delta;
-            if (v < 0) v = cfg.max;
-            if (v > cfg.max) v = 0;
-            el.value = v;
-            syncDurationPreview();
-        }
-
-        function applyPreset(h, m, s) {
-            document.getElementById('inputHours').value = h;
-            document.getElementById('inputMinutes').value = m;
-            document.getElementById('inputSeconds').value = s;
-            syncDurationPreview();
-        }
-
-        function getSelectedSeconds() {
-            const h = Math.max(0, parseInt(document.getElementById('inputHours').value, 10) || 0);
-            const m = Math.max(0, parseInt(document.getElementById('inputMinutes').value, 10) || 0);
-            const s = Math.max(0, parseInt(document.getElementById('inputSeconds').value, 10) || 0);
-            return (h * 3600) + (m * 60) + s;
-        }
-
-        function syncDurationPreview() {
-            const total = getSelectedSeconds();
-            const badge = document.getElementById('selectedDurationPreview');
-            if (total <= 0) { badge.textContent = '0 Sec'; return; }
-            const h = Math.floor(total / 3600);
-            const m = Math.floor((total % 3600) / 60);
-            const s = total % 60;
-            const out = [];
-            if (h) out.push(`${h} Hr`);
-            if (m) out.push(`${m} Min`);
-            if (s) out.push(`${s} Sec`);
-            badge.textContent = out.join(' ');
-        }
-
-        function formatClock(sec) {
-            const safe = Math.max(0, Math.ceil(sec));
-            const h = Math.floor(safe / 3600);
-            const m = Math.floor((safe % 3600) / 60);
-            const s = safe % 60;
-            return [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
-        }
-
-        // ============================================================
-        // AUDIO, VIBRATION & SCREEN WAKE LOCK
-        // ============================================================
-        async function initAudio() {
-            try {
-                if (typeof Tone !== 'undefined') {
-                    await Tone.start();
-                    if (!synth) {
-                        synth = new Tone.Synth({
-                            oscillator: { type: 'square' },
-                            envelope: { attack: 0.01, decay: 0.15, sustain: 0.05, release: 0.2 }
-                        }).toDestination();
-                        synth.volume.value = -8;
-                    }
-                }
-            } catch {}
-        }
-
-        function startAlarmSound() {
-            if (!document.getElementById('optSound').checked) return;
-            stopAlarmSound();
-            const beep = () => {
-                try { if (synth) synth.triggerAttackRelease('C6', '16n'); } catch {}
-                try { if (navigator.vibrate) navigator.vibrate([220, 120, 220]); } catch {}
-            };
-            beep();
-            alarmInterval = setInterval(beep, 1600);
-        }
-
-        function stopAlarmSound() {
-            if (alarmInterval) { clearInterval(alarmInterval); alarmInterval = null; }
-            try { if (navigator.vibrate) navigator.vibrate(0); } catch {}
-        }
-
-        async function requestWakeLock() {
-            try {
-                if ('wakeLock' in navigator) {
-                    wakeLockSentinel = await navigator.wakeLock.request('screen');
-                }
-            } catch {}
-        }
-
-        function releaseWakeLock() {
-            try {
-                if (wakeLockSentinel) { wakeLockSentinel.release(); wakeLockSentinel = null; }
-            } catch {}
-        }
-
-        function requestFullscreenSafe() {
-            try {
-                if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
-                    document.documentElement.requestFullscreen().catch(() => {});
-                }
-            } catch {}
-        }
-
-        // ============================================================
-        // TIMER ENGINE
-        // ============================================================
-        async function startTimer() {
-            if (!getSavedPin()) {
-                showToast('Pehle apna Lock PIN set karein!', 'error');
-                openPinModal();
-                return;
-            }
-
-            const total = getSelectedSeconds();
-            if (total <= 0) {
-                showToast('Kam se kam 1 second set karein.', 'error');
-                return;
-            }
-
-            await initAudio();
-            await requestWakeLock();
-
-            currentTotalSeconds = total;
-            const endTime = Date.now() + (total * 1000);
-
-            if (document.getElementById('optStrict').checked) {
-                safeSet(STORAGE_KEYS.END_TIME, String(endTime));
-                safeSet(STORAGE_KEYS.TOTAL_SEC, String(total));
-            }
-
-            resumeTimerCountdown(endTime);
-            showToast('Focus Lock shuru ho gaya!', 'success');
-        }
-
-        function resumeTimerCountdown(endTime) {
-            document.getElementById('timerSetupView').classList.add('hidden');
-            document.getElementById('timerRunningView').classList.remove('hidden');
-            switchTab('timer');
-
-            const circumference = 2 * Math.PI * 96;
-            const ring = document.getElementById('progressRing');
-            const disp = document.getElementById('countdownDisplay');
-
-            const tick = () => {
-                const rem = (endTime - Date.now()) / 1000;
-                if (rem <= 0) {
-                    clearInterval(timerInterval);
-                    timerInterval = null;
-                    disp.textContent = '00:00:00';
-                    ring.style.strokeDashoffset = circumference;
-                    activateLockScreen(true);
-                    return;
-                }
-                disp.textContent = formatClock(rem);
-                const ratio = Math.min(1, Math.max(0, rem / currentTotalSeconds));
-                ring.style.strokeDashoffset = circumference * (1 - ratio);
-            };
-
-            tick();
-            if (timerInterval) clearInterval(timerInterval);
-            timerInterval = setInterval(tick, 250);
-        }
-
-        function triggerLockImmediately() {
-            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
-            activateLockScreen(true);
-        }
-
-        // ============================================================
-        // CANCEL RUNNING TIMER (PIN PROTECTED)
-        // ============================================================
-        function openCancelModal() {
-            document.getElementById('cancelPinInput').value = '';
-            document.getElementById('cancelError').classList.add('hidden');
-            document.getElementById('cancelModal').classList.remove('hidden');
-        }
-
-        function closeCancelModal() {
-            document.getElementById('cancelModal').classList.add('hidden');
-        }
-
-        function confirmCancelTimer() {
-            const val = document.getElementById('cancelPinInput').value.trim();
-            const err = document.getElementById('cancelError');
-            if (val !== getSavedPin()) {
-                err.textContent = 'Galat PIN! Timer stop nahi hoga.';
-                err.classList.remove('hidden');
-                return;
-            }
-            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
-            safeRemove(STORAGE_KEYS.END_TIME);
-            safeRemove(STORAGE_KEYS.TOTAL_SEC);
-            releaseWakeLock();
-            closeCancelModal();
-            document.getElementById('timerRunningView').classList.add('hidden');
-            document.getElementById('timerSetupView').classList.remove('hidden');
-            showToast('Timer stop ho gaya.', 'info');
-        }
-
-        // ============================================================
-        // LOCK SCREEN OVERLAY & TACTILE PIN KEYPAD
-        // ============================================================
-        function activateLockScreen(playAlarm) {
-            enteredPinBuffer = '';
-            failedAttempts = 0;
-            escapeAttempts = 0;
-            document.getElementById('unlockErrorMsg').textContent = '';
-            updateAttemptsStats();
-            renderPinDots();
-
-            if (document.getElementById('optStrict').checked) {
-                safeSet(STORAGE_KEYS.LOCKED, 'true');
-                try {
-                    history.pushState({ locked: true }, '', location.href);
-                    history.pushState({ locked: true }, '', location.href);
-                } catch {}
-            }
-            safeRemove(STORAGE_KEYS.END_TIME);
-
-            document.getElementById('lockScreenOverlay').classList.remove('hidden');
-            requestFullscreenSafe();
-
-            if (playAlarm) startAlarmSound();
-        }
-
-        function renderPinDots() {
-            const savedLen = (getSavedPin() || '0000').length;
-            const totalDots = Math.max(savedLen, enteredPinBuffer.length);
-            const container = document.getElementById('pinDotsContainer');
-            let html = '';
-            for (let i = 0; i < totalDots; i++) {
-                const filled = i < enteredPinBuffer.length;
-                html += `<span class="w-3.5 h-3.5 rounded-full transition-all duration-150 ${filled ? 'bg-white scale-110' : 'bg-transparent border-2 border-zinc-600'}"></span>`;
-            }
-            container.innerHTML = html;
-        }
-
-        function keypadPress(digit) {
-            if (!isLockedState()) return;
-            const maxLen = Math.max(8, (getSavedPin() || '').length);
-            if (enteredPinBuffer.length >= maxLen) return;
-
-            enteredPinBuffer += digit;
-            document.getElementById('unlockErrorMsg').textContent = '';
-            renderPinDots();
-
-            try { if (navigator.vibrate) navigator.vibrate(15); } catch {}
-
-            if (enteredPinBuffer.length === (getSavedPin() || '').length) {
-                setTimeout(verifyEnteredPin, 120);
-            }
-        }
-
-        function keypadBackspace() {
-            if (!isLockedState() || enteredPinBuffer.length === 0) return;
-            enteredPinBuffer = enteredPinBuffer.slice(0, -1);
-            renderPinDots();
-            try { if (navigator.vibrate) navigator.vibrate(10); } catch {}
-        }
-
-        function verifyEnteredPin() {
-            if (!isLockedState()) return;
-            if (enteredPinBuffer.length === 0) {
-                triggerLockWarning('Pehle PIN enter karein.');
-                return;
-            }
-
-            if (enteredPinBuffer === getSavedPin()) {
-                stopAlarmSound();
-                releaseWakeLock();
-                safeRemove(STORAGE_KEYS.LOCKED);
-                safeRemove(STORAGE_KEYS.END_TIME);
-                safeRemove(STORAGE_KEYS.TOTAL_SEC);
-
-                try {
-                    if (document.fullscreenElement && document.exitFullscreen) {
-                        document.exitFullscreen().catch(() => {});
-                    }
-                } catch {}
-
-                if (currentTotalSeconds > 0) {
-                    addHistoryEntry(currentTotalSeconds);
-                    currentTotalSeconds = 0;
-                }
-
-                document.getElementById('lockScreenOverlay').classList.add('hidden');
-                document.getElementById('timerRunningView').classList.add('hidden');
-                document.getElementById('timerSetupView').classList.remove('hidden');
-                showToast('Phone Unlocked!', 'success');
-            } else {
-                failedAttempts++;
-                updateAttemptsStats();
-                enteredPinBuffer = '';
-                renderPinDots();
-                triggerLockWarning('Galat PIN! Dobara try karein.');
-                try { if (navigator.vibrate) navigator.vibrate([120, 70, 120]); } catch {}
-            }
-        }
-
-        function triggerLockWarning(message) {
-            const err = document.getElementById('unlockErrorMsg');
-            const box = document.getElementById('lockHeaderBox');
-            err.textContent = message;
-            box.classList.remove('animate-shake');
-            void box.offsetWidth;
-            box.classList.add('animate-shake');
-        }
-
-        function updateAttemptsStats() {
-            document.getElementById('attemptsStats').textContent = `Wrong: ${failedAttempts} • Escapes: ${escapeAttempts}`;
-        }
-
-        // ============================================================
-        // HISTORY STORAGE & RENDERING
-        // ============================================================
-        function getHistory() {
-            try {
-                const raw = safeGet(STORAGE_KEYS.HISTORY);
-                return raw ? JSON.parse(raw) : [];
-            } catch { return []; }
-        }
-
-        function addHistoryEntry(sec) {
-            const list = getHistory();
-            list.unshift({
-                id: Date.now(),
-                durationSec: sec,
-                completedAt: new Date().toLocaleString([], {
-                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
-                })
-            });
-            safeSet(STORAGE_KEYS.HISTORY, JSON.stringify(list.slice(0, 30)));
-            renderHistory();
-        }
-
-        function clearHistory() {
-            safeRemove(STORAGE_KEYS.HISTORY);
-            renderHistory();
-            showToast('History clear ho gayi.', 'info');
-        }
-
-        function renderHistory() {
-            const list = getHistory();
-            const container = document.getElementById('historyList');
-            document.getElementById('statTotalSessions').textContent = list.length;
-
-            const totalSecs = list.reduce((a, b) => a + (b.durationSec || 0), 0);
-            const mins = Math.round(totalSecs / 60);
-            document.getElementById('statTotalTime').textContent = mins > 0 ? `${mins}m` : `${totalSecs}s`;
-
-            if (list.length === 0) {
-                container.innerHTML = `
-                    <div class="p-8 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark text-center">
-                        <p class="text-sm font-bold">Abhi koi record nahi hai</p>
-                        <p class="text-xs text-zinc-500 mt-1">Pehla timer complete hone par yahan dikhega.</p>
-                    </div>
-                `;
-                return;
-            }
-
-            container.innerHTML = list.map(item => `
-                <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark flex items-center justify-between">
-                    <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 dark:bg-mint/15 text-emerald-600 dark:text-mint flex items-center justify-center">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
-                            </svg>
-                        </div>
-                        <div>
-                            <p class="text-sm font-extrabold tabular-nums">${formatClock(item.durationSec)}</p>
-                            <p class="text-[11px] text-zinc-500">${item.completedAt}</p>
-                        </div>
-                    </div>
-                    <span class="px-2.5 py-1 rounded-lg bg-zinc-200/70 dark:bg-surface2 text-emerald-700 dark:text-mint text-[11px] font-bold">Unlocked</span>
-                </div>
-            `).join('');
-        }
-    </script>
-</body>
-</html>
+name: Build FocusLock APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Generate Complete Android Project and Kotlin Source
+        run: |
+          mkdir -p app/src/main/java/com/focuslock/app
+
+          cat << 'PROPS_EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          PROPS_EOF
+
+          cat << 'SETTINGS_EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "FocusLock"
+          include ':app'
+          SETTINGS_EOF
+
+          cat << 'ROOT_GRADLE_EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          ROOT_GRADLE_EOF
+
+          cat << 'APP_GRADLE_EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.focuslock.app'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.focuslock.app"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+          APP_GRADLE_EOF
+
+          cat << 'MANIFEST_EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@android:drawable/ic_lock_lock"
+                  android:label="FocusLock"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".FocusLockService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Screen time focus lock overlay" />
+                  </service>
+              </application>
+          </manifest>
+          MANIFEST_EOF
+
+          cat << 'KOTLIN_EOF' > app/src/main/java/com/focuslock/app/MainActivity.kt
+          package com.focuslock.app
+
+          import android.Manifest
+          import android.animation.ObjectAnimator
+          import android.app.Activity
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.PowerManager
+          import android.os.SystemClock
+          import android.os.VibrationEffect
+          import android.os.Vibrator
+          import android.os.VibratorManager
+          import android.provider.Settings
+          import android.text.InputFilter
+          import android.text.InputType
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.KeyEvent
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.GridLayout
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.TextView
+          import android.widget.Toast
+
+          private object ThemeColors {
+              val BG_BLACK = Color.parseColor("#000000")
+              val SURFACE = Color.parseColor("#0F0F12")
+              val SURFACE_2 = Color.parseColor("#18181D")
+              val BORDER = Color.parseColor("#27272E")
+              val TEXT_PRIMARY = Color.parseColor("#FFFFFF")
+              val TEXT_MUTED = Color.parseColor("#9CA3AF")
+              val MINT = Color.parseColor("#00E599")
+              val CRIMSON = Color.parseColor("#FF2D55")
+          }
+
+          private object PinStorage {
+              private const val PREF_NAME = "focus_lock_prefs"
+              private const val KEY_PIN = "saved_lock_pin"
+
+              fun getPin(context: Context): String? {
+                  return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getString(KEY_PIN, null)
+              }
+
+              fun savePin(context: Context, pin: String) {
+                  context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .edit()
+                      .putString(KEY_PIN, pin)
+                      .apply()
+              }
+          }
+
+          private fun Context.dp(value: Int): Int {
+              return TypedValue.applyDimension(
+                  TypedValue.COMPLEX_UNIT_DIP,
+                  value.toFloat(),
+                  resources.displayMetrics
+              ).toInt()
+          }
+
+          private fun makeRoundedBg(
+              fillColor: Int,
+              radiusPx: Float,
+              strokeColor: Int? = null,
+              strokeWidthPx: Int = 0
+          ): GradientDrawable {
+              return GradientDrawable().apply {
+                  shape = GradientDrawable.RECTANGLE
+                  cornerRadius = radiusPx
+                  setColor(fillColor)
+                  if (strokeColor != null && strokeWidthPx > 0) {
+                      setStroke(strokeWidthPx, strokeColor)
+                  }
+              }
+          }
+
+          private fun triggerVibration(context: Context, pattern: LongArray) {
+              try {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                      val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                      vm.defaultVibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                  } else {
+                      @Suppress("DEPRECATION")
+                      val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          v.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                      } else {
+                          @Suppress("DEPRECATION")
+                          v.vibrate(pattern, -1)
+                      }
+                  }
+              } catch (_: Exception) {}
+          }
+
+          class MainActivity : Activity() {
+
+              private lateinit var permissionStatusText: TextView
+              private lateinit var permissionBtn: Button
+              private lateinit var pinStatusBadge: TextView
+              private lateinit var pinInputField: EditText
+              private lateinit var hoursInput: EditText
+              private lateinit var minutesInput: EditText
+              private lateinit var secondsInput: EditText
+              private lateinit var liveTimerText: TextView
+              private lateinit var startLockBtn: Button
+              private lateinit var runningCard: LinearLayout
+              private lateinit var setupCard: LinearLayout
+
+              private val uiRefreshHandler = Handler(Looper.getMainLooper())
+              private val uiRefreshRunnable = object : Runnable {
+                  override fun run() {
+                      syncUiWithService()
+                      uiRefreshHandler.postDelayed(this, 500)
+                  }
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  try {
+                      window.statusBarColor = ThemeColors.BG_BLACK
+                      window.navigationBarColor = ThemeColors.BG_BLACK
+                  } catch (_: Exception) {}
+
+                  setContentView(buildMainUi())
+                  requestNotificationPermissionIfNeeded()
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  updatePermissionStatus()
+                  updatePinBadge()
+                  syncUiWithService()
+                  uiRefreshHandler.post(uiRefreshRunnable)
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  uiRefreshHandler.removeCallbacks(uiRefreshRunnable)
+              }
+
+              private fun requestNotificationPermissionIfNeeded() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+                      }
+                  }
+              }
+
+              private fun buildMainUi(): View {
+                  val scroll = ScrollView(this).apply {
+                      setBackgroundColor(ThemeColors.BG_BLACK)
+                      isFillViewport = true
+                  }
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(20), dp(24), dp(20), dp(32))
+                      setBackgroundColor(ThemeColors.BG_BLACK)
+                  }
+
+                  val headerRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(0, 0, 0, dp(20))
+                  }
+
+                  val titleCol = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                  }
+
+                  val appTitle = TextView(this).apply {
+                      text = "FocusLock"
+                      textSize = 24f
+                      setTextColor(ThemeColors.TEXT_PRIMARY)
+                      typeface = Typeface.DEFAULT_BOLD
+                  }
+
+                  val appSubtitle = TextView(this).apply {
+                      text = "System-Wide Un-Dismissible Lock"
+                      textSize = 12f
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                  }
+
+                  titleCol.addView(appTitle)
+                  titleCol.addView(appSubtitle)
+
+                  pinStatusBadge = TextView(this).apply {
+                      textSize = 11f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setPadding(dp(12), dp(6), dp(12), dp(6))
+                  }
+
+                  headerRow.addView(titleCol)
+                  headerRow.addView(pinStatusBadge)
+                  root.addView(headerRow)
+
+                  val permCard = createCard().apply { orientation = LinearLayout.VERTICAL }
+
+                  permissionStatusText = TextView(this).apply {
+                      textSize = 13f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setPadding(0, 0, 0, dp(10))
+                  }
+
+                  permissionBtn = Button(this).apply {
+                      text = "Allow Display Over Other Apps"
+                      isAllCaps = false
+                      textSize = 13f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.BG_BLACK)
+                      background = makeRoundedBg(ThemeColors.MINT, dp(14).toFloat())
+                      setPadding(dp(16), dp(12), dp(16), dp(12))
+                      setOnClickListener { openOverlayPermissionSettings() }
+                  }
+
+                  permCard.addView(permissionStatusText)
+                  permCard.addView(permissionBtn)
+                  root.addView(permCard)
+
+                  val pinCard = createCard().apply { orientation = LinearLayout.VERTICAL }
+
+                  val pinLabel = TextView(this).apply {
+                      text = "LOCK PIN (4 SE 8 NUMBERS)"
+                      textSize = 11f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                      setPadding(0, 0, 0, dp(8))
+                  }
+
+                  val pinRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+
+                  pinInputField = EditText(this).apply {
+                      hint = "Naya PIN dalein (e.g. 1234)"
+                      setHintTextColor(ThemeColors.TEXT_MUTED)
+                      setTextColor(ThemeColors.TEXT_PRIMARY)
+                      textSize = 16f
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                      filters = arrayOf(InputFilter.LengthFilter(8))
+                      background = makeRoundedBg(ThemeColors.BG_BLACK, dp(14).toFloat(), ThemeColors.BORDER, dp(1))
+                      setPadding(dp(14), dp(12), dp(14), dp(12))
+                      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          marginEnd = dp(10)
+                      }
+                  }
+
+                  val savePinBtn = Button(this).apply {
+                      text = "Save PIN"
+                      isAllCaps = false
+                      textSize = 13f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.BG_BLACK)
+                      background = makeRoundedBg(ThemeColors.TEXT_PRIMARY, dp(14).toFloat())
+                      setPadding(dp(16), dp(12), dp(16), dp(12))
+                      setOnClickListener { handleSavePin() }
+                  }
+
+                  pinRow.addView(pinInputField)
+                  pinRow.addView(savePinBtn)
+                  pinCard.addView(pinLabel)
+                  pinCard.addView(pinRow)
+                  root.addView(pinCard)
+
+                  runningCard = createCard().apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      visibility = View.GONE
+                  }
+
+                  val runningLabel = TextView(this).apply {
+                      text = "TIMER CHAL RAHA HAI (BACKGROUND ACTIVE)"
+                      textSize = 11f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.MINT)
+                      setPadding(0, 0, 0, dp(10))
+                  }
+
+                  liveTimerText = TextView(this).apply {
+                      text = "00:00:00"
+                      textSize = 42f
+                      typeface = Typeface.MONOSPACE
+                      setTextColor(ThemeColors.TEXT_PRIMARY)
+                      setPadding(0, dp(8), 0, dp(14))
+                  }
+
+                  val runningHint = TextView(this).apply {
+                      text = "Ab aap koi bhi app (YouTube, Instagram) chala sakte hain.\nTime khatam hote hi full-screen PIN lock aa jayega."
+                      textSize = 12f
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                      gravity = Gravity.CENTER
+                      setPadding(0, 0, 0, dp(16))
+                  }
+
+                  val lockNowBtn = Button(this).apply {
+                      text = "Abhi Lock Karein"
+                      isAllCaps = false
+                      textSize = 14f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_PRIMARY)
+                      background = makeRoundedBg(ThemeColors.CRIMSON, dp(14).toFloat())
+                      layoutParams = LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          dp(48)
+                      )
+                      setOnClickListener {
+                          val intent = Intent(this@MainActivity, FocusLockService::class.java).apply {
+                              action = FocusLockService.ACTION_LOCK_NOW
+                          }
+                          startServiceCompat(intent)
+                      }
+                  }
+
+                  runningCard.addView(runningLabel)
+                  runningCard.addView(liveTimerText)
+                  runningCard.addView(runningHint)
+                  runningCard.addView(lockNowBtn)
+                  root.addView(runningCard)
+
+                  setupCard = createCard().apply { orientation = LinearLayout.VERTICAL }
+
+                  val timerHeader = TextView(this).apply {
+                      text = "PHONE USAGE TIME SET KAREIN"
+                      textSize = 11f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                      setPadding(0, 0, 0, dp(12))
+                  }
+                  setupCard.addView(timerHeader)
+
+                  val timeInputsRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      weightSum = 3f
+                  }
+
+                  hoursInput = createTimeBox("0", "HR", timeInputsRow)
+                  minutesInput = createTimeBox("15", "MIN", timeInputsRow)
+                  secondsInput = createTimeBox("0", "SEC", timeInputsRow)
+                  setupCard.addView(timeInputsRow)
+
+                  val presetsGrid = GridLayout(this).apply {
+                      columnCount = 3
+                      rowCount = 2
+                      layoutParams = LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      ).apply {
+                          topMargin = dp(14)
+                          bottomMargin = dp(18)
+                      }
+                  }
+
+                  val presets = listOf(
+                      Triple("10 Sec", 0, 10),
+                      Triple("1 Min", 1, 0),
+                      Triple("5 Min", 5, 0),
+                      Triple("15 Min", 15, 0),
+                      Triple("30 Min", 30, 0),
+                      Triple("1 Hour", 60, 0)
+                  )
+
+                  presets.forEachIndexed { idx, (label, mins, secs) ->
+                      val btn = Button(this).apply {
+                          text = label
+                          isAllCaps = false
+                          textSize = 12f
+                          typeface = Typeface.DEFAULT_BOLD
+                          setTextColor(if (idx == 0) ThemeColors.MINT else ThemeColors.TEXT_PRIMARY)
+                          background = makeRoundedBg(
+                              ThemeColors.SURFACE_2,
+                              dp(12).toFloat(),
+                              if (idx == 0) ThemeColors.MINT else ThemeColors.BORDER,
+                              dp(1)
+                          )
+                          layoutParams = GridLayout.LayoutParams().apply {
+                              width = 0
+                              height = dp(42)
+                              columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                              setMargins(dp(4), dp(4), dp(4), dp(4))
+                          }
+                          setOnClickListener {
+                              hoursInput.setText((mins / 60).toString())
+                              minutesInput.setText((mins % 60).toString())
+                              secondsInput.setText(secs.toString())
+                          }
+                      }
+                      presetsGrid.addView(btn)
+                  }
+                  setupCard.addView(presetsGrid)
+
+                  startLockBtn = Button(this).apply {
+                      text = "Start Focus Lock"
+                      isAllCaps = false
+                      textSize = 16f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.BG_BLACK)
+                      background = makeRoundedBg(ThemeColors.MINT, dp(16).toFloat())
+                      layoutParams = LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          dp(54)
+                      )
+                      setOnClickListener { handleStartTimer() }
+                  }
+                  setupCard.addView(startLockBtn)
+                  root.addView(setupCard)
+
+                  val ruleFooter = TextView(this).apply {
+                      text = "Lock rules: Time khatam hone par Home, Back ya Screen Off se lock nahi hatega. Sirf sahi PIN dalne par ya phone Restart karne par band hoga."
+                      textSize = 11f
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                      gravity = Gravity.CENTER
+                      setPadding(dp(8), dp(12), dp(8), dp(8))
+                  }
+                  root.addView(ruleFooter)
+
+                  scroll.addView(root)
+                  return scroll
+              }
+
+              private fun createCard(): LinearLayout {
+                  return LinearLayout(this).apply {
+                      background = makeRoundedBg(ThemeColors.SURFACE, dp(22).toFloat(), ThemeColors.BORDER, dp(1))
+                      setPadding(dp(18), dp(18), dp(18), dp(18))
+                      layoutParams = LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      ).apply {
+                          bottomMargin = dp(16)
+                      }
+                  }
+              }
+
+              private fun createTimeBox(defaultVal: String, unitLabel: String, parent: LinearLayout): EditText {
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      background = makeRoundedBg(ThemeColors.BG_BLACK, dp(16).toFloat(), ThemeColors.BORDER, dp(1))
+                      setPadding(dp(8), dp(12), dp(8), dp(10))
+                      layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                          setMargins(dp(4), 0, dp(4), 0)
+                      }
+                  }
+
+                  val input = EditText(this).apply {
+                      setText(defaultVal)
+                      gravity = Gravity.CENTER
+                      textSize = 28f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_PRIMARY)
+                      background = null
+                      inputType = InputType.TYPE_CLASS_NUMBER
+                      filters = arrayOf(InputFilter.LengthFilter(2))
+                  }
+
+                  val unit = TextView(this).apply {
+                      text = unitLabel
+                      textSize = 10f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                  }
+
+                  box.addView(input)
+                  box.addView(unit)
+                  parent.addView(box)
+                  return input
+              }
+
+              private fun openOverlayPermissionSettings() {
+                  try {
+                      val intent = Intent(
+                          Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                          Uri.parse("package:$packageName")
+                      )
+                      startActivity(intent)
+                  } catch (_: Exception) {
+                      Toast.makeText(this, "Settings > Apps > FocusLock > Display over other apps ON karein", Toast.LENGTH_LONG).show()
+                  }
+              }
+
+              private fun updatePermissionStatus() {
+                  val granted = Settings.canDrawOverlays(this)
+                  if (granted) {
+                      permissionStatusText.text = "System Overlay Permission: ACTIVE"
+                      permissionStatusText.setTextColor(ThemeColors.MINT)
+                      permissionBtn.visibility = View.GONE
+                  } else {
+                      permissionStatusText.text = "Permission Zaroori Hai: Har app ke upar lock dikhane ke liye"
+                      permissionStatusText.setTextColor(ThemeColors.CRIMSON)
+                      permissionBtn.visibility = View.VISIBLE
+                  }
+              }
+
+              private fun updatePinBadge() {
+                  val hasPin = !PinStorage.getPin(this).isNullOrEmpty()
+                  if (hasPin) {
+                      pinStatusBadge.text = "PIN SET"
+                      pinStatusBadge.setTextColor(ThemeColors.MINT)
+                      pinStatusBadge.background = makeRoundedBg(Color.parseColor("#1400E599"), dp(12).toFloat(), ThemeColors.MINT, dp(1))
+                  } else {
+                      pinStatusBadge.text = "NO PIN"
+                      pinStatusBadge.setTextColor(ThemeColors.CRIMSON)
+                      pinStatusBadge.background = makeRoundedBg(Color.parseColor("#18FF2D55"), dp(12).toFloat(), ThemeColors.CRIMSON, dp(1))
+                  }
+              }
+
+              private fun handleSavePin() {
+                  if (FocusLockService.isServiceRunning) {
+                      Toast.makeText(this, "Timer chalte waqt PIN change nahi hoga!", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val pin = pinInputField.text.toString().trim()
+                  if (!pin.matches(Regex("^\\d{4,8}$"))) {
+                      Toast.makeText(this, "4 se 8 digits ka numeric PIN dalein", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  PinStorage.savePin(this, pin)
+                  pinInputField.setText("")
+                  updatePinBadge()
+                  Toast.makeText(this, "Lock PIN save ho gaya!", Toast.LENGTH_SHORT).show()
+              }
+
+              private fun handleStartTimer() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      Toast.makeText(this, "Pehle 'Display Over Other Apps' permission ON karein!", Toast.LENGTH_LONG).show()
+                      openOverlayPermissionSettings()
+                      return
+                  }
+
+                  if (PinStorage.getPin(this).isNullOrEmpty()) {
+                      Toast.makeText(this, "Pehle apna 4-8 digit Lock PIN save karein!", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+
+                  val h = hoursInput.text.toString().toLongOrNull() ?: 0L
+                  val m = minutesInput.text.toString().toLongOrNull() ?: 0L
+                  val s = secondsInput.text.toString().toLongOrNull() ?: 0L
+                  val totalSeconds = (h * 3600L) + (m * 60L) + s
+
+                  if (totalSeconds <= 0L) {
+                      Toast.makeText(this, "Kam se kam 1 second set karein!", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+
+                  val intent = Intent(this, FocusLockService::class.java).apply {
+                      action = FocusLockService.ACTION_START_TIMER
+                      putExtra(FocusLockService.EXTRA_DURATION_SEC, totalSeconds)
+                  }
+                  startServiceCompat(intent)
+                  Toast.makeText(this, "Timer shuru! Ab aap phone chala sakte hain.", Toast.LENGTH_SHORT).show()
+              }
+
+              private fun startServiceCompat(intent: Intent) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      startForegroundService(intent)
+                  } else {
+                      startService(intent)
+                  }
+              }
+
+              private fun syncUiWithService() {
+                  if (FocusLockService.isServiceRunning) {
+                      setupCard.visibility = View.GONE
+                      runningCard.visibility = View.VISIBLE
+                      val remSec = FocusLockService.remainingSeconds.coerceAtLeast(0L)
+                      val h = remSec / 3600
+                      val m = (remSec % 3600) / 60
+                      val s = remSec % 60
+                      liveTimerText.text = String.format("%02d:%02d:%02d", h, m, s)
+                  } else {
+                      runningCard.visibility = View.GONE
+                      setupCard.visibility = View.VISIBLE
+                  }
+              }
+          }
+
+          class FocusLockService : Service() {
+
+              companion object {
+                  const val ACTION_START_TIMER = "com.focuslock.ACTION_START_TIMER"
+                  const val ACTION_LOCK_NOW = "com.focuslock.ACTION_LOCK_NOW"
+                  const val EXTRA_DURATION_SEC = "extra_duration_sec"
+                  private const val CHANNEL_ID = "focuslock_channel"
+                  private const val NOTIFICATION_ID = 777
+
+                  @Volatile
+                  var isServiceRunning: Boolean = false
+
+                  @Volatile
+                  var remainingSeconds: Long = 0L
+              }
+
+              private lateinit var windowManager: WindowManager
+              private var lockOverlayView: LockOverlayRootView? = null
+              private var wakeLock: PowerManager.WakeLock? = null
+              private var toneGenerator: ToneGenerator? = null
+
+              private val handler = Handler(Looper.getMainLooper())
+              private var endElapsedRealtime: Long = 0L
+              private var isLocked: Boolean = false
+              private var isAlarmMuted: Boolean = false
+
+              private val screenStateReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context?, intent: Intent?) {
+                      if (!isLocked) return
+                      when (intent?.action) {
+                          Intent.ACTION_SCREEN_ON,
+                          Intent.ACTION_USER_PRESENT -> {
+                              handler.post {
+                                  ensureOverlayVisible()
+                                  lockOverlayView?.showWarning("Screen off/on se lock nahi hatega! PIN dalein.")
+                              }
+                          }
+                      }
+                  }
+              }
+
+              private val countdownRunnable = object : Runnable {
+                  override fun run() {
+                      if (isLocked) return
+                      val remMs = endElapsedRealtime - SystemClock.elapsedRealtime()
+                      if (remMs <= 0L) {
+                          remainingSeconds = 0L
+                          activateSystemLockOverlay()
+                      } else {
+                          remainingSeconds = (remMs + 999L) / 1000L
+                          updateNotification("FocusLock Active - ${formatClock(remainingSeconds)} bacha hai")
+                          handler.postDelayed(this, 500)
+                      }
+                  }
+              }
+
+              private val alarmRunnable = object : Runnable {
+                  override fun run() {
+                      if (!isLocked || isAlarmMuted) return
+                      try {
+                          if (toneGenerator == null) {
+                              toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 95)
+                          }
+                          toneGenerator?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 260)
+                      } catch (_: Exception) {}
+                      triggerVibration(this@FocusLockService, longArrayOf(0, 220, 120, 220))
+                      handler.postDelayed(this, 1800)
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  createNotificationChannel()
+                  registerScreenReceiver()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  startForegroundSafe("FocusLock tayyar ho raha hai...")
+                  isServiceRunning = true
+
+                  when (intent?.action) {
+                      ACTION_START_TIMER -> {
+                          val durationSec = intent.getLongExtra(EXTRA_DURATION_SEC, 10L)
+                          isLocked = false
+                          isAlarmMuted = false
+                          acquirePartialWakeLock()
+                          endElapsedRealtime = SystemClock.elapsedRealtime() + (durationSec * 1000L)
+                          remainingSeconds = durationSec
+                          handler.removeCallbacks(countdownRunnable)
+                          handler.post(countdownRunnable)
+                      }
+                      ACTION_LOCK_NOW -> {
+                          handler.removeCallbacks(countdownRunnable)
+                          remainingSeconds = 0L
+                          activateSystemLockOverlay()
+                      }
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun startForegroundSafe(contentText: String) {
+                  val notification = buildNotification(contentText)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                      startForeground(
+                          NOTIFICATION_ID,
+                          notification,
+                          ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                      )
+                  } else {
+                      startForeground(NOTIFICATION_ID, notification)
+                  }
+              }
+
+              private fun registerScreenReceiver() {
+                  val filter = IntentFilter().apply {
+                      addAction(Intent.ACTION_SCREEN_ON)
+                      addAction(Intent.ACTION_USER_PRESENT)
+                  }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      registerReceiver(screenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      registerReceiver(screenStateReceiver, filter)
+                  }
+              }
+
+              private fun acquirePartialWakeLock() {
+                  try {
+                      if (wakeLock?.isHeld != true) {
+                          val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                          wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FocusLock::TimerWakeLock")
+                          wakeLock?.acquire(12 * 60 * 60 * 1000L)
+                      }
+                  } catch (_: Exception) {}
+              }
+
+              private fun releaseWakeLock() {
+                  try {
+                      if (wakeLock?.isHeld == true) wakeLock?.release()
+                  } catch (_: Exception) {}
+                  wakeLock = null
+              }
+
+              private fun activateSystemLockOverlay() {
+                  isLocked = true
+                  isAlarmMuted = false
+                  updateNotification("TIME OVER - Sahi PIN dalein unlock karne ke liye")
+                  ensureOverlayVisible()
+                  handler.removeCallbacks(alarmRunnable)
+                  handler.post(alarmRunnable)
+              }
+
+              private fun ensureOverlayVisible() {
+                  if (!Settings.canDrawOverlays(this)) return
+
+                  if (lockOverlayView != null && lockOverlayView?.isAttachedToWindow == true) {
+                      lockOverlayView?.bringToFront()
+                      return
+                  }
+
+                  val savedPin = PinStorage.getPin(this) ?: "0000"
+                  val overlay = LockOverlayRootView(
+                      context = this,
+                      expectedPin = savedPin,
+                      onUnlocked = { unlockAndShutdownService() },
+                      onToggleMute = {
+                          isAlarmMuted = !isAlarmMuted
+                          if (!isAlarmMuted) {
+                              handler.removeCallbacks(alarmRunnable)
+                              handler.post(alarmRunnable)
+                          }
+                          isAlarmMuted
+                      }
+                  )
+
+                  val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                  } else {
+                      @Suppress("DEPRECATION")
+                      WindowManager.LayoutParams.TYPE_PHONE
+                  }
+
+                  @Suppress("DEPRECATION")
+                  val layoutFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                      WindowManager.LayoutParams.FLAG_FULLSCREEN or
+                      WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                      WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                      WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      overlayType,
+                      layoutFlags,
+                      PixelFormat.OPAQUE
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                          layoutInDisplayCutoutMode =
+                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                      }
+                  }
+
+                  try {
+                      windowManager.addView(overlay, params)
+                      lockOverlayView = overlay
+                  } catch (_: Exception) {}
+              }
+
+              private fun unlockAndShutdownService() {
+                  isLocked = false
+                  handler.removeCallbacks(countdownRunnable)
+                  handler.removeCallbacks(alarmRunnable)
+
+                  try {
+                      lockOverlayView?.let {
+                          if (it.isAttachedToWindow) windowManager.removeView(it)
+                      }
+                  } catch (_: Exception) {}
+                  lockOverlayView = null
+
+                  try { toneGenerator?.release() } catch (_: Exception) {}
+                  toneGenerator = null
+
+                  releaseWakeLock()
+                  isServiceRunning = false
+                  remainingSeconds = 0L
+
+                  Toast.makeText(this, "FocusLock Unlocked!", Toast.LENGTH_SHORT).show()
+                  stopForeground(STOP_FOREGROUND_REMOVE)
+                  stopSelf()
+              }
+
+              private fun createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(
+                          CHANNEL_ID,
+                          "FocusLock Active Guard",
+                          NotificationManager.IMPORTANCE_LOW
+                      ).apply {
+                          description = "Background countdown and lock guard"
+                      }
+                      val nm = getSystemService(NotificationManager::class.java)
+                      nm.createNotificationChannel(channel)
+                  }
+              }
+
+              private fun buildNotification(text: String): Notification {
+                  val openIntent = PendingIntent.getActivity(
+                      this,
+                      0,
+                      Intent(this, MainActivity::class.java),
+                      PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      Notification.Builder(this, CHANNEL_ID)
+                  } else {
+                      @Suppress("DEPRECATION")
+                      Notification.Builder(this)
+                  }
+
+                  return builder
+                      .setContentTitle("FocusLock Guard")
+                      .setContentText(text)
+                      .setSmallIcon(android.R.drawable.ic_lock_lock)
+                      .setOngoing(true)
+                      .setContentIntent(openIntent)
+                      .build()
+              }
+
+              private fun updateNotification(text: String) {
+                  try {
+                      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      nm.notify(NOTIFICATION_ID, buildNotification(text))
+                  } catch (_: Exception) {}
+              }
+
+              private fun formatClock(sec: Long): String {
+                  val h = sec / 3600
+                  val m = (sec % 3600) / 60
+                  val s = sec % 60
+                  return String.format("%02d:%02d:%02d", h, m, s)
+              }
+
+              override fun onDestroy() {
+                  handler.removeCallbacksAndMessages(null)
+                  try { unregisterReceiver(screenStateReceiver) } catch (_: Exception) {}
+                  try {
+                      lockOverlayView?.let {
+                          if (it.isAttachedToWindow) windowManager.removeView(it)
+                      }
+                  } catch (_: Exception) {}
+                  try { toneGenerator?.release() } catch (_: Exception) {}
+                  releaseWakeLock()
+                  isServiceRunning = false
+                  super.onDestroy()
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+          }
+
+          private class LockOverlayRootView(
+              context: Context,
+              private val expectedPin: String,
+              private val onUnlocked: () -> Unit,
+              private val onToggleMute: () -> Boolean
+          ) : FrameLayout(context) {
+
+              private val enteredBuffer = StringBuilder()
+              private val dotsContainer: LinearLayout
+              private val errorText: TextView
+              private val headerBox: LinearLayout
+              private var wrongCount = 0
+
+              init {
+                  isFocusable = true
+                  isFocusableInTouchMode = true
+                  isClickable = true
+                  setBackgroundColor(ThemeColors.BG_BLACK)
+
+                  @Suppress("DEPRECATION")
+                  systemUiVisibility = (
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                          View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                          View.SYSTEM_UI_FLAG_FULLSCREEN
+                      )
+
+                  val content = LinearLayout(context).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setPadding(context.dp(24), context.dp(56), context.dp(24), context.dp(32))
+                      layoutParams = LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT,
+                          ViewGroup.LayoutParams.MATCH_PARENT
+                      )
+                  }
+
+                  headerBox = LinearLayout(context).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_HORIZONTAL
+                  }
+
+                  val badge = TextView(context).apply {
+                      text = "TIME OVER - PHONE LOCKED"
+                      textSize = 11f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.CRIMSON)
+                      background = makeRoundedBg(Color.parseColor("#24FF2D55"), context.dp(20).toFloat(), ThemeColors.CRIMSON, context.dp(1))
+                      setPadding(context.dp(14), context.dp(6), context.dp(14), context.dp(6))
+                  }
+
+                  val heading = TextView(context).apply {
+                      text = "Enter PIN to Unlock"
+                      textSize = 26f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_PRIMARY)
+                      setPadding(0, context.dp(18), 0, context.dp(6))
+                  }
+
+                  val subHeading = TextView(context).apply {
+                      text = "Sahi PIN dalein ya phone restart karein."
+                      textSize = 13f
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                  }
+
+                  dotsContainer = LinearLayout(context).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setPadding(0, context.dp(28), 0, context.dp(12))
+                  }
+
+                  errorText = TextView(context).apply {
+                      text = ""
+                      textSize = 12f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.CRIMSON)
+                      gravity = Gravity.CENTER
+                      minHeight = context.dp(22)
+                  }
+
+                  headerBox.addView(badge)
+                  headerBox.addView(heading)
+                  headerBox.addView(subHeading)
+                  headerBox.addView(dotsContainer)
+                  headerBox.addView(errorText)
+                  content.addView(headerBox)
+
+                  content.addView(View(context).apply {
+                      layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+                  })
+
+                  val keypad = GridLayout(context).apply {
+                      columnCount = 3
+                      rowCount = 4
+                      layoutParams = LinearLayout.LayoutParams(
+                          context.dp(290),
+                          ViewGroup.LayoutParams.WRAP_CONTENT
+                      )
+                  }
+
+                  val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "DEL", "0", "OK")
+                  keys.forEach { key ->
+                      val btn = Button(context).apply {
+                          text = key
+                          textSize = if (key == "DEL" || key == "OK") 18f else 24f
+                          typeface = Typeface.DEFAULT_BOLD
+                          setTextColor(if (key == "OK") ThemeColors.BG_BLACK else ThemeColors.TEXT_PRIMARY)
+                          background = when (key) {
+                              "OK" -> makeRoundedBg(ThemeColors.MINT, context.dp(18).toFloat())
+                              "DEL" -> makeRoundedBg(ThemeColors.SURFACE, context.dp(18).toFloat(), ThemeColors.BORDER, context.dp(1))
+                              else -> makeRoundedBg(ThemeColors.SURFACE_2, context.dp(18).toFloat(), ThemeColors.BORDER, context.dp(1))
+                          }
+                          layoutParams = GridLayout.LayoutParams().apply {
+                              width = 0
+                              height = context.dp(64)
+                              columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                              setMargins(context.dp(6), context.dp(6), context.dp(6), context.dp(6))
+                          }
+                          setOnClickListener { handleKeyTap(key) }
+                      }
+                      keypad.addView(btn)
+                  }
+                  content.addView(keypad)
+
+                  val muteBtn = TextView(context).apply {
+                      text = "Mute Alarm Sound"
+                      textSize = 12f
+                      typeface = Typeface.DEFAULT_BOLD
+                      setTextColor(ThemeColors.TEXT_MUTED)
+                      setPadding(context.dp(16), context.dp(20), context.dp(16), context.dp(8))
+                      setOnClickListener {
+                          val muted = onToggleMute()
+                          text = if (muted) "Sound Muted (Tap to Unmute)" else "Mute Alarm Sound"
+                      }
+                  }
+                  content.addView(muteBtn)
+
+                  addView(content)
+                  renderPinDots()
+              }
+
+              override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                  return when (event.keyCode) {
+                      KeyEvent.KEYCODE_BACK,
+                      KeyEvent.KEYCODE_HOME,
+                      KeyEvent.KEYCODE_APP_SWITCH,
+                      KeyEvent.KEYCODE_MENU,
+                      KeyEvent.KEYCODE_SEARCH -> {
+                          if (event.action == KeyEvent.ACTION_DOWN) {
+                              showWarning("Back / Home button blocked! Sahi PIN dalein.")
+                          }
+                          true
+                      }
+                      else -> super.dispatchKeyEvent(event)
+                  }
+              }
+
+              private fun handleKeyTap(key: String) {
+                  triggerVibration(context, longArrayOf(0, 15))
+                  when (key) {
+                      "DEL" -> {
+                          if (enteredBuffer.isNotEmpty()) {
+                              enteredBuffer.deleteCharAt(enteredBuffer.length - 1)
+                              renderPinDots()
+                          }
+                      }
+                      "OK" -> verifyPin()
+                      else -> {
+                          if (enteredBuffer.length < expectedPin.length.coerceAtLeast(8)) {
+                              enteredBuffer.append(key)
+                              errorText.text = ""
+                              renderPinDots()
+                              if (enteredBuffer.length == expectedPin.length) {
+                                  postDelayed({ verifyPin() }, 100)
+                              }
+                          }
+                      }
+                  }
+              }
+
+              private fun verifyPin() {
+                  val entered = enteredBuffer.toString()
+                  if (entered.isEmpty()) {
+                      showWarning("Pehle apna PIN enter karein.")
+                      return
+                  }
+                  if (entered == expectedPin) {
+                      onUnlocked()
+                  } else {
+                      wrongCount++
+                      enteredBuffer.clear()
+                      renderPinDots()
+                      showWarning("Galat PIN! (Attempts: $wrongCount)")
+                      triggerVibration(context, longArrayOf(0, 120, 70, 120))
+                  }
+              }
+
+              fun showWarning(msg: String) {
+                  errorText.text = msg
+                  ObjectAnimator.ofFloat(
+                      headerBox,
+                      "translationX",
+                      0f, -24f, 24f, -18f, 18f, -8f, 8f, 0f
+                  ).apply {
+                      duration = 380
+                      start()
+                  }
+              }
+
+              private fun renderPinDots() {
+                  dotsContainer.removeAllViews()
+                  val total = maxOf(expectedPin.length, enteredBuffer.length)
+                  for (i in 0 until total) {
+                      val filled = i < enteredBuffer.length
+                      val dot = View(context).apply {
+                          background = if (filled) {
+                              makeRoundedBg(ThemeColors.TEXT_PRIMARY, context.dp(10).toFloat())
+                          } else {
+                              makeRoundedBg(Color.TRANSPARENT, context.dp(10).toFloat(), ThemeColors.TEXT_MUTED, context.dp(2))
+                          }
+                          layoutParams = LinearLayout.LayoutParams(context.dp(14), context.dp(14)).apply {
+                              setMargins(context.dp(7), 0, context.dp(7), 0)
+                          }
+                      }
+                      dotsContainer.addView(dot)
+                  }
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Build FocusLock Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Downloadable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FocusLock-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
