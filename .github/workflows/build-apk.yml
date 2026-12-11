@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FocusLock</title>
+
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Tone.js for Synthesized Alarm & Keypad Feedback (No external audio URLs) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <!-- Google Font: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                    colors: {
+                        amoled: '#000000',
+                        surface: '#0f0f12',
+                        surface2: '#18181c',
+                        borderDark: '#26262c',
+                        mint: '#00e599',
+                        crimson: '#ff2d55'
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: none;
+            user-select: none;
+        }
+
+        /* Shake animation on wrong PIN or blocked escape attempt */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            18%, 54% { transform: translateX(-12px); }
+            36%, 72% { transform: translateX(12px); }
+        }
+        .animate-shake {
+            animation: shake 0.38s cubic-bezier(.36,.07,.19,.97) both;
+        }
+
+        /* Subtle crimson breathing glow on lock emblem */
+        @keyframes crimsonPulse {
+            0%, 100% { box-shadow: 0 0 24px rgba(255, 45, 85, 0.3); }
+            50% { box-shadow: 0 0 48px rgba(255, 45, 85, 0.65); }
+        }
+        .lock-pulse {
+            animation: crimsonPulse 2s infinite ease-in-out;
+        }
+
+        /* Clean scrollbar hiding */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-zinc-100 dark:bg-amoled text-zinc-950 dark:text-white min-h-screen flex justify-center transition-colors duration-200">
+
+    <!-- Main Mobile App Container -->
+    <div id="appShell" class="w-full max-w-md min-h-screen flex flex-col bg-white dark:bg-amoled relative border-x border-zinc-200 dark:border-borderDark/70 overflow-x-hidden">
+
+        <!-- Top Minimal Header -->
+        <header class="px-5 pt-5 pb-4 flex items-center justify-between border-b border-zinc-200/80 dark:border-borderDark/80 bg-white/90 dark:bg-amoled/90 backdrop-blur-md sticky top-0 z-20">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-zinc-950 dark:bg-white flex items-center justify-center shadow-sm">
+                    <svg class="w-5 h-5 text-white dark:text-black" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-extrabold tracking-tight leading-none">FocusLock</h1>
+                    <p class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mt-1">Strict Time & PIN Guard</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <!-- Light / AMOLED Theme Toggle -->
+                <button onclick="toggleTheme()" aria-label="Toggle Theme" class="p-2.5 rounded-xl bg-zinc-100 dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-zinc-700 dark:text-zinc-300 active:scale-95 transition">
+                    <svg id="themeIconSun" class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+                    </svg>
+                    <svg id="themeIconMoon" class="w-4 h-4 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+                    </svg>
+                </button>
+
+                <!-- PIN Setup / Change Pill -->
+                <button onclick="openPinModal()" class="px-3.5 py-2.5 rounded-xl bg-zinc-100 dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-bold flex items-center gap-2 active:scale-95 transition">
+                    <span id="pinStatusDot" class="w-2 h-2 rounded-full bg-crimson"></span>
+                    <span id="pinStatusText">Set PIN</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Toast Container (Replaces alert/confirm) -->
+        <div id="toastContainer" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm pointer-events-none flex flex-col gap-2"></div>
+
+        <!-- Main Scrollable Area -->
+        <main class="flex-1 px-5 pt-5 pb-24 overflow-y-auto no-scrollbar">
+
+            <!-- ================= TAB 1: TIMER ================= -->
+            <section id="tab-timer" class="space-y-5">
+
+                <!-- Missing PIN Prompt Banner -->
+                <div id="noPinBanner" class="p-4 rounded-2xl bg-crimson/10 border border-crimson/30 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-xl bg-crimson/20 text-crimson flex items-center justify-center shrink-0">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <p class="text-xs font-bold text-crimson">Pehle Lock PIN Banayein</p>
+                            <p class="text-[11px] text-zinc-600 dark:text-zinc-400">Unlock karne ke liye PIN zaroori hai.</p>
+                        </div>
+                    </div>
+                    <button onclick="openPinModal()" class="px-3.5 py-2 rounded-xl bg-crimson text-white text-xs font-bold shrink-0 active:scale-95 transition">
+                        Set PIN
+                    </button>
+                </div>
+
+                <!-- IDLE STATE: Timer Configuration -->
+                <div id="timerSetupView" class="space-y-5">
+
+                    <!-- Time Picker Card -->
+                    <div class="p-5 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark space-y-5">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-bold uppercase tracking-widest text-zinc-500 dark:text-zinc-400">Set Usage Limit</span>
+                            <span id="selectedDurationPreview" class="text-xs font-extrabold text-emerald-600 dark:text-mint bg-emerald-500/10 dark:bg-mint/10 px-3 py-1 rounded-full">15 Min</span>
+                        </div>
+
+                        <!-- Hours : Minutes : Seconds Wheels -->
+                        <div class="grid grid-cols-3 gap-3 text-center">
+                            <!-- Hours -->
+                            <div class="bg-white dark:bg-amoled rounded-2xl p-2.5 border border-zinc-200 dark:border-borderDark flex flex-col items-center">
+                                <button type="button" onclick="adjustTime('hours', 1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+                                </button>
+                                <input id="inputHours" type="number" min="0" max="23" value="0" oninput="syncDurationPreview()" class="w-full bg-transparent text-center text-3xl font-black tabular-nums focus:outline-none my-1">
+                                <button type="button" onclick="adjustTime('hours', -1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <span class="text-[10px] font-bold tracking-widest text-zinc-400 mt-1">HR</span>
+                            </div>
+
+                            <!-- Minutes -->
+                            <div class="bg-white dark:bg-amoled rounded-2xl p-2.5 border border-zinc-200 dark:border-borderDark flex flex-col items-center">
+                                <button type="button" onclick="adjustTime('minutes', 1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+                                </button>
+                                <input id="inputMinutes" type="number" min="0" max="59" value="15" oninput="syncDurationPreview()" class="w-full bg-transparent text-center text-3xl font-black tabular-nums focus:outline-none my-1">
+                                <button type="button" onclick="adjustTime('minutes', -1)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <span class="text-[10px] font-bold tracking-widest text-zinc-400 mt-1">MIN</span>
+                            </div>
+
+                            <!-- Seconds -->
+                            <div class="bg-white dark:bg-amoled rounded-2xl p-2.5 border border-zinc-200 dark:border-borderDark flex flex-col items-center">
+                                <button type="button" onclick="adjustTime('seconds', 5)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+                                </button>
+                                <input id="inputSeconds" type="number" min="0" max="59" value="0" oninput="syncDurationPreview()" class="w-full bg-transparent text-center text-3xl font-black tabular-nums focus:outline-none my-1">
+                                <button type="button" onclick="adjustTime('seconds', -5)" class="w-full py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-surface2 text-zinc-500 dark:text-zinc-400 active:scale-90 transition flex justify-center">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <span class="text-[10px] font-bold tracking-widest text-zinc-400 mt-1">SEC</span>
+                            </div>
+                        </div>
+
+                        <!-- Quick Presets -->
+                        <div class="grid grid-cols-3 gap-2">
+                            <button type="button" onclick="applyPreset(0, 0, 10)" class="py-2.5 rounded-xl bg-emerald-500/10 dark:bg-mint/10 border border-emerald-500/30 dark:border-mint/30 text-emerald-700 dark:text-mint text-xs font-bold active:scale-95 transition">⚡ 10 Sec</button>
+                            <button type="button" onclick="applyPreset(0, 1, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">1 Min</button>
+                            <button type="button" onclick="applyPreset(0, 5, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">5 Min</button>
+                            <button type="button" onclick="applyPreset(0, 15, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">15 Min</button>
+                            <button type="button" onclick="applyPreset(0, 30, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">30 Min</button>
+                            <button type="button" onclick="applyPreset(1, 0, 0)" class="py-2.5 rounded-xl bg-white dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold active:scale-95 transition">1 Hour</button>
+                        </div>
+                    </div>
+
+                    <!-- Security Options -->
+                    <div class="p-4 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark space-y-3">
+                        <label class="flex items-center justify-between cursor-pointer py-1">
+                            <div>
+                                <p class="text-sm font-bold">Alarm Sound & Vibration</p>
+                                <p class="text-xs text-zinc-500 dark:text-zinc-400">Time up hone par loud alert bajega</p>
+                            </div>
+                            <input id="optSound" type="checkbox" checked class="w-5 h-5 accent-emerald-500 rounded cursor-pointer">
+                        </label>
+
+                        <div class="h-px bg-zinc-200 dark:bg-borderDark"></div>
+
+                        <label class="flex items-center justify-between cursor-pointer py-1">
+                            <div>
+                                <p class="text-sm font-bold">Strict Guard (Back & Reload Trap)</p>
+                                <p class="text-xs text-zinc-500 dark:text-zinc-400">Back button ya refresh se lock nahi hatega</p>
+                            </div>
+                            <input id="optStrict" type="checkbox" checked class="w-5 h-5 accent-emerald-500 rounded cursor-pointer">
+                        </label>
+                    </div>
+
+                    <!-- Primary Start CTA -->
+                    <button id="startTimerBtn" onclick="startTimer()" class="w-full py-4 rounded-2xl bg-zinc-950 dark:bg-mint text-white dark:text-black font-extrabold text-base tracking-tight shadow-lg flex items-center justify-center gap-2.5 active:scale-[0.98] transition">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                        </svg>
+                        <span>Start Focus Lock</span>
+                    </button>
+                </div>
+
+                <!-- RUNNING STATE: Live Minimal Countdown -->
+                <div id="timerRunningView" class="hidden space-y-5">
+                    <div class="p-6 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark flex flex-col items-center text-center">
+                        <span class="px-3.5 py-1 rounded-full bg-emerald-500/15 dark:bg-mint/15 text-emerald-700 dark:text-mint text-[11px] font-bold uppercase tracking-wider flex items-center gap-2 mb-6">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 dark:bg-mint animate-ping"></span>
+                            Lock Armed
+                        </span>
+
+                        <!-- Circular Progress Ring -->
+                        <div class="relative w-60 h-60 flex items-center justify-center">
+                            <svg class="w-full h-full -rotate-90" viewBox="0 0 220 220">
+                                <circle cx="110" cy="110" r="96" fill="none" class="stroke-zinc-200 dark:stroke-surface2" stroke-width="10"/>
+                                <circle id="progressRing" cx="110" cy="110" r="96" fill="none" stroke="#00e599" stroke-width="10" stroke-linecap="round" stroke-dasharray="603.18" stroke-dashoffset="0" class="transition-all duration-300"/>
+                            </svg>
+                            <div class="absolute inset-0 flex flex-col items-center justify-center">
+                                <span id="countdownDisplay" class="text-4xl font-black tracking-tight tabular-nums">00:00:00</span>
+                                <span class="text-[11px] font-semibold uppercase tracking-widest text-zinc-500 dark:text-zinc-400 mt-1.5">Remaining</span>
+                            </div>
+                        </div>
+
+                        <div class="w-full grid grid-cols-2 gap-3 mt-7">
+                            <button onclick="triggerLockImmediately()" class="py-3.5 px-3 rounded-2xl bg-crimson/15 border border-crimson/35 text-crimson text-xs font-extrabold active:scale-95 transition">
+                                Lock Now
+                            </button>
+                            <button onclick="openCancelModal()" class="py-3.5 px-3 rounded-2xl bg-zinc-200/80 dark:bg-surface2 border border-zinc-300 dark:border-borderDark text-xs font-extrabold active:scale-95 transition">
+                                Stop (PIN)
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= TAB 2: HISTORY ================= -->
+            <section id="tab-history" class="hidden space-y-4">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h2 class="text-base font-extrabold">Session History</h2>
+                        <p class="text-xs text-zinc-500 dark:text-zinc-400">Aapke completed lock timers</p>
+                    </div>
+                    <button onclick="clearHistory()" class="px-3 py-1.5 rounded-xl bg-zinc-100 dark:bg-surface2 border border-zinc-200 dark:border-borderDark text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-crimson transition">
+                        Clear
+                    </button>
+                </div>
+
+                <!-- Summary Stats -->
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Total Locks</p>
+                        <p id="statTotalSessions" class="text-2xl font-black mt-1 tabular-nums">0</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Total Time</p>
+                        <p id="statTotalTime" class="text-2xl font-black text-emerald-600 dark:text-mint mt-1 tabular-nums">0m</p>
+                    </div>
+                </div>
+
+                <!-- History Items -->
+                <div id="historyList" class="space-y-2.5"></div>
+            </section>
+
+        </main>
+
+        <!-- Clean 2-Tab Bottom Navigation -->
+        <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/95 dark:bg-amoled/95 backdrop-blur-lg border-t border-zinc-200 dark:border-borderDark px-6 py-2.5 grid grid-cols-2 gap-3 z-20">
+            <button onclick="switchTab('timer')" id="nav-timer" class="flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-950 dark:bg-white text-white dark:text-black text-xs font-extrabold transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                </svg>
+                <span>Timer</span>
+            </button>
+
+            <button onclick="switchTab('history')" id="nav-history" class="flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-100 dark:bg-surface2 text-zinc-600 dark:text-zinc-400 text-xs font-bold transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>
+                </svg>
+                <span>History</span>
+            </button>
+        </nav>
+
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 1: SET / CHANGE NUMERIC PIN                         -->
+    <!-- ========================================================= -->
+    <div id="pinModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex items-center justify-center p-5">
+        <div class="w-full max-w-sm bg-white dark:bg-surface border border-zinc-200 dark:border-borderDark rounded-3xl p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 id="pinModalTitle" class="text-lg font-extrabold">Set Lock PIN</h3>
+                <button onclick="closePinModal()" class="p-2 rounded-xl bg-zinc-100 dark:bg-surface2 text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">4 se 8 digits ka numeric PIN banayein. Lock screen sirf isi PIN se khulegi.</p>
+
+            <div id="oldPinGroup" class="hidden space-y-1.5">
+                <label class="text-xs font-bold text-zinc-600 dark:text-zinc-300">Purana PIN</label>
+                <input id="oldPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" class="w-full px-4 py-3 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-mint">
+            </div>
+
+            <div class="space-y-1.5">
+                <label class="text-xs font-bold text-zinc-600 dark:text-zinc-300">Naya PIN (Numbers Only)</label>
+                <input id="newPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" class="w-full px-4 py-3 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-mint">
+            </div>
+
+            <div class="space-y-1.5">
+                <label class="text-xs font-bold text-zinc-600 dark:text-zinc-300">Confirm PIN</label>
+                <input id="confirmPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="••••" class="w-full px-4 py-3 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-mint">
+            </div>
+
+            <p id="pinModalError" class="hidden text-xs text-crimson font-bold text-center"></p>
+
+            <button onclick="savePin()" class="w-full py-3.5 rounded-2xl bg-zinc-950 dark:bg-mint text-white dark:text-black font-extrabold text-sm active:scale-95 transition">
+                Save PIN
+            </button>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODAL 2: STOP RUNNING TIMER (REQUIRES PIN)                -->
+    <!-- ========================================================= -->
+    <div id="cancelModal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex items-center justify-center p-5">
+        <div class="w-full max-w-sm bg-white dark:bg-surface border border-zinc-200 dark:border-borderDark rounded-3xl p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold">Stop Timer</h3>
+                <button onclick="closeCancelModal()" class="p-2 rounded-xl bg-zinc-100 dark:bg-surface2 text-zinc-500">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400">Timer rokne ke liye apna PIN enter karein:</p>
+            <input id="cancelPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="Enter PIN" class="w-full px-4 py-3.5 rounded-2xl bg-zinc-100 dark:bg-amoled border border-zinc-300 dark:border-borderDark text-center text-lg font-bold tracking-[0.4em] focus:outline-none focus:border-crimson">
+            <p id="cancelError" class="hidden text-xs text-crimson font-bold text-center"></p>
+            <button onclick="confirmCancelTimer()" class="w-full py-3.5 rounded-2xl bg-crimson text-white font-extrabold text-sm active:scale-95 transition">
+                Verify & Stop
+            </button>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- FULL-SCREEN UN-DISMISSIBLE LOCK SCREEN WITH NATIVE PINPAD -->
+    <!-- ========================================================= -->
+    <div id="lockScreenOverlay" class="hidden fixed inset-0 z-50 bg-amoled text-white flex flex-col items-center justify-between px-6 py-8 select-none overflow-y-auto">
+
+        <!-- Subtle top crimson ambient light -->
+        <div class="pointer-events-none fixed top-0 left-1/2 -translate-x-1/2 w-80 h-40 bg-crimson/20 blur-3xl rounded-full"></div>
+
+        <!-- Top Lock Status & Info -->
+        <div id="lockHeaderBox" class="w-full max-w-xs flex flex-col items-center text-center mt-2 relative z-10">
+            <div class="w-16 h-16 rounded-full bg-crimson/15 border border-crimson/50 flex items-center justify-center lock-pulse mb-4">
+                <svg class="w-8 h-8 text-crimson" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                </svg>
+            </div>
+
+            <span class="px-3 py-1 rounded-full bg-crimson/20 text-crimson text-[10px] font-extrabold uppercase tracking-widest">Time Over • Locked</span>
+            <h2 class="text-2xl font-black tracking-tight mt-2.5">Enter PIN to Unlock</h2>
+            <p id="lockSubMsg" class="text-xs text-zinc-400 mt-1">Jab tak sahi PIN nahi dalenge, ye nahi hatega.</p>
+
+            <!-- PIN Dots Visualizer -->
+            <div id="pinDotsContainer" class="flex items-center justify-center gap-3.5 mt-6 h-8">
+                <!-- Dynamically filled dots -->
+            </div>
+
+            <!-- Inline Error / Trap Feedback -->
+            <p id="unlockErrorMsg" class="h-5 text-xs font-bold text-crimson mt-2"></p>
+        </div>
+
+        <!-- Native Android-Style Tactile 3x4 PIN Keypad -->
+        <div class="w-full max-w-xs grid grid-cols-3 gap-3.5 my-4 relative z-10">
+            <button type="button" onclick="keypadPress('1')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">1</button>
+            <button type="button" onclick="keypadPress('2')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">2</button>
+            <button type="button" onclick="keypadPress('3')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">3</button>
+
+            <button type="button" onclick="keypadPress('4')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">4</button>
+            <button type="button" onclick="keypadPress('5')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">5</button>
+            <button type="button" onclick="keypadPress('6')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">6</button>
+
+            <button type="button" onclick="keypadPress('7')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">7</button>
+            <button type="button" onclick="keypadPress('8')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">8</button>
+            <button type="button" onclick="keypadPress('9')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">9</button>
+
+            <!-- Backspace -->
+            <button type="button" onclick="keypadBackspace()" aria-label="Backspace" class="h-16 rounded-2xl bg-surface border border-borderDark/70 text-zinc-400 hover:text-white flex items-center justify-center active:scale-90 transition">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2M3 12l6.414 6.414a2 2 0 001.414.586H19a2 2 0 002-2V7a2 2 0 00-2-2h-8.172a2 2 0 00-1.414.586L3 12z"/>
+                </svg>
+            </button>
+
+            <!-- Zero -->
+            <button type="button" onclick="keypadPress('0')" class="h-16 rounded-2xl bg-surface2/90 hover:bg-zinc-800 border border-borderDark text-2xl font-bold active:scale-90 active:bg-white active:text-black transition">0</button>
+
+            <!-- Unlock Submit -->
+            <button type="button" onclick="verifyEnteredPin()" aria-label="Unlock" class="h-16 rounded-2xl bg-mint text-black flex items-center justify-center font-extrabold active:scale-90 transition">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Bottom Footer Bar (Stats & Mute Only) -->
+        <div class="w-full max-w-xs flex items-center justify-between text-[11px] font-semibold text-zinc-500 pt-2 border-t border-borderDark/70 relative z-10">
+            <span id="attemptsStats">Wrong: 0 • Escapes: 0</span>
+            <button type="button" onclick="stopAlarmSound()" class="text-zinc-300 hover:text-white underline underline-offset-2">
+                Mute Sound
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // STORAGE KEYS & SAFE WRAPPER (Handles sandboxed iframes)
+        // ============================================================
+        const STORAGE_KEYS = {
+            PIN: 'focuslock_pin_v2',
+            LOCKED: 'focuslock_locked_v2',
+            END_TIME: 'focuslock_end_v2',
+            TOTAL_SEC: 'focuslock_total_v2',
+            HISTORY: 'focuslock_history_v2',
+            THEME: 'focuslock_theme_v2'
+        };
+
+        const memStore = {};
+        function safeGet(k) {
+            try { return localStorage.getItem(k); } catch { return memStore[k] || null; }
+        }
+        function safeSet(k, v) {
+            try { localStorage.setItem(k, v); } catch { memStore[k] = v; }
+        }
+        function safeRemove(k) {
+            try { localStorage.removeItem(k); } catch { delete memStore[k]; }
+        }
+
+        // Runtime State
+        let timerInterval = null;
+        let alarmInterval = null;
+        let wakeLockSentinel = null;
+        let synth = null;
+        let currentTotalSeconds = 0;
+        let enteredPinBuffer = '';
+        let failedAttempts = 0;
+        let escapeAttempts = 0;
+
+        // ============================================================
+        // INITIALIZATION & ANTI-BYPASS LISTENERS
+        // ============================================================
+        window.onload = function () {
+            initTheme();
+            updatePinUI();
+            syncDurationPreview();
+            renderHistory();
+            restorePersistedState();
+            setupAntiBypassTraps();
+        };
+
+        function setupAntiBypassTraps() {
+            // 1. Hardware/Browser Back Button Trap while locked
+            window.addEventListener('popstate', function () {
+                if (isLockedState()) {
+                    try { history.pushState({ locked: true }, '', location.href); } catch {}
+                    escapeAttempts++;
+                    updateAttemptsStats();
+                    triggerLockWarning('Back button disabled! Pehle PIN dalein.');
+                    startAlarmSound();
+                }
+            });
+
+            // 2. Visibility / App-Switch Detection while locked
+            document.addEventListener('visibilitychange', function () {
+                if (isLockedState() && document.visibilityState === 'visible') {
+                    escapeAttempts++;
+                    updateAttemptsStats();
+                    triggerLockWarning('Escape attempt detected! Sahi PIN dalein.');
+                    startAlarmSound();
+                    requestFullscreenSafe();
+                }
+            });
+
+            // 3. Keyboard support on lock screen & blocking Escape key
+            document.addEventListener('keydown', function (e) {
+                if (!isLockedState()) return;
+                if (e.key === 'Escape' || e.key === 'F12') {
+                    e.preventDefault();
+                    triggerLockWarning('PIN dale bina lock nahi hatega!');
+                } else if (/^[0-9]$/.test(e.key)) {
+                    keypadPress(e.key);
+                } else if (e.key === 'Backspace') {
+                    keypadBackspace();
+                } else if (e.key === 'Enter') {
+                    verifyEnteredPin();
+                }
+            });
+        }
+
+        function restorePersistedState() {
+            const wasLocked = safeGet(STORAGE_KEYS.LOCKED) === 'true';
+            const savedEnd = parseInt(safeGet(STORAGE_KEYS.END_TIME), 10);
+            const savedTotal = parseInt(safeGet(STORAGE_KEYS.TOTAL_SEC), 10);
+
+            if (wasLocked && getSavedPin()) {
+                activateLockScreen(false);
+                return;
+            }
+
+            if (savedEnd && savedTotal) {
+                if (savedEnd - Date.now() <= 0) {
+                    currentTotalSeconds = savedTotal;
+                    activateLockScreen(true);
+                } else {
+                    currentTotalSeconds = savedTotal;
+                    resumeTimerCountdown(savedEnd);
+                }
+            }
+        }
+
+        function getSavedPin() {
+            return safeGet(STORAGE_KEYS.PIN);
+        }
+
+        function isLockedState() {
+            return !document.getElementById('lockScreenOverlay').classList.contains('hidden');
+        }
+
+        // ============================================================
+        // THEME SWITCHER (AMOLED Pitch Black Default / Minimal Light)
+        // ============================================================
+        function initTheme() {
+            const saved = safeGet(STORAGE_KEYS.THEME);
+            if (saved === 'light') {
+                document.documentElement.classList.remove('dark');
+            } else {
+                document.documentElement.classList.add('dark');
+            }
+        }
+
+        function toggleTheme() {
+            const isDark = document.documentElement.classList.toggle('dark');
+            safeSet(STORAGE_KEYS.THEME, isDark ? 'dark' : 'light');
+        }
+
+        // ============================================================
+        // TOAST NOTIFICATIONS
+        // ============================================================
+        function showToast(msg, type = 'info') {
+            const box = document.getElementById('toastContainer');
+            const el = document.createElement('div');
+            const styles = {
+                success: 'bg-mint text-black border-mint',
+                error: 'bg-crimson text-white border-crimson',
+                info: 'bg-zinc-900 dark:bg-white text-white dark:text-black border-zinc-700'
+            };
+            el.className = `px-4 py-3 rounded-2xl border shadow-xl text-xs font-extrabold text-center transition-all duration-300 ${styles[type] || styles.info}`;
+            el.textContent = msg;
+            box.appendChild(el);
+            setTimeout(() => {
+                el.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => el.remove(), 300);
+            }, 2500);
+        }
+
+        // ============================================================
+        // NAVIGATION (2 CLEAN TABS ONLY)
+        // ============================================================
+        function switchTab(tab) {
+            ['timer', 'history'].forEach(t => {
+                const sec = document.getElementById(`tab-${t}`);
+                const btn = document.getElementById(`nav-${t}`);
+                if (t === tab) {
+                    sec.classList.remove('hidden');
+                    btn.className = 'flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-950 dark:bg-white text-white dark:text-black text-xs font-extrabold transition';
+                } else {
+                    sec.classList.add('hidden');
+                    btn.className = 'flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-zinc-100 dark:bg-surface2 text-zinc-600 dark:text-zinc-400 text-xs font-bold transition';
+                }
+            });
+            if (tab === 'history') renderHistory();
+        }
+
+        // ============================================================
+        // PIN MANAGEMENT (Numeric Only, 4-8 Digits)
+        // ============================================================
+        function updatePinUI() {
+            const hasPin = Boolean(getSavedPin());
+            const dot = document.getElementById('pinStatusDot');
+            const txt = document.getElementById('pinStatusText');
+            const banner = document.getElementById('noPinBanner');
+
+            if (hasPin) {
+                dot.className = 'w-2 h-2 rounded-full bg-mint';
+                txt.textContent = 'Change PIN';
+                banner.classList.add('hidden');
+            } else {
+                dot.className = 'w-2 h-2 rounded-full bg-crimson';
+                txt.textContent = 'Set PIN';
+                banner.classList.remove('hidden');
+            }
+        }
+
+        function openPinModal() {
+            const hasPin = Boolean(getSavedPin());
+            document.getElementById('pinModalTitle').textContent = hasPin ? 'Change Lock PIN' : 'Set Lock PIN';
+            document.getElementById('oldPinGroup').classList.toggle('hidden', !hasPin);
+            document.getElementById('oldPinInput').value = '';
+            document.getElementById('newPinInput').value = '';
+            document.getElementById('confirmPinInput').value = '';
+            document.getElementById('pinModalError').classList.add('hidden');
+            document.getElementById('pinModal').classList.remove('hidden');
+        }
+
+        function closePinModal() {
+            document.getElementById('pinModal').classList.add('hidden');
+        }
+
+        function savePin() {
+            const existing = getSavedPin();
+            const oldVal = document.getElementById('oldPinInput').value.trim();
+            const newVal = document.getElementById('newPinInput').value.trim();
+            const confirmVal = document.getElementById('confirmPinInput').value.trim();
+            const err = document.getElementById('pinModalError');
+            err.classList.add('hidden');
+
+            if (existing && oldVal !== existing) {
+                err.textContent = 'Purana PIN galat hai.';
+                err.classList.remove('hidden');
+                return;
+            }
+            if (!/^\d{4,8}$/.test(newVal)) {
+                err.textContent = 'PIN me sirf 4 se 8 numbers (0-9) dalein.';
+                err.classList.remove('hidden');
+                return;
+            }
+            if (newVal !== confirmVal) {
+                err.textContent = 'Dono PIN match nahi kar rahe.';
+                err.classList.remove('hidden');
+                return;
+            }
+
+            safeSet(STORAGE_KEYS.PIN, newVal);
+            updatePinUI();
+            closePinModal();
+            showToast('Lock PIN save ho gaya!', 'success');
+        }
+
+        // ============================================================
+        // TIME SELECTION HELPERS
+        // ============================================================
+        function adjustTime(unit, delta) {
+            const cfg = {
+                hours: { id: 'inputHours', max: 23 },
+                minutes: { id: 'inputMinutes', max: 59 },
+                seconds: { id: 'inputSeconds', max: 59 }
+            }[unit];
+            const el = document.getElementById(cfg.id);
+            let v = (parseInt(el.value, 10) || 0) + delta;
+            if (v < 0) v = cfg.max;
+            if (v > cfg.max) v = 0;
+            el.value = v;
+            syncDurationPreview();
+        }
+
+        function applyPreset(h, m, s) {
+            document.getElementById('inputHours').value = h;
+            document.getElementById('inputMinutes').value = m;
+            document.getElementById('inputSeconds').value = s;
+            syncDurationPreview();
+        }
+
+        function getSelectedSeconds() {
+            const h = Math.max(0, parseInt(document.getElementById('inputHours').value, 10) || 0);
+            const m = Math.max(0, parseInt(document.getElementById('inputMinutes').value, 10) || 0);
+            const s = Math.max(0, parseInt(document.getElementById('inputSeconds').value, 10) || 0);
+            return (h * 3600) + (m * 60) + s;
+        }
+
+        function syncDurationPreview() {
+            const total = getSelectedSeconds();
+            const badge = document.getElementById('selectedDurationPreview');
+            if (total <= 0) { badge.textContent = '0 Sec'; return; }
+            const h = Math.floor(total / 3600);
+            const m = Math.floor((total % 3600) / 60);
+            const s = total % 60;
+            const out = [];
+            if (h) out.push(`${h} Hr`);
+            if (m) out.push(`${m} Min`);
+            if (s) out.push(`${s} Sec`);
+            badge.textContent = out.join(' ');
+        }
+
+        function formatClock(sec) {
+            const safe = Math.max(0, Math.ceil(sec));
+            const h = Math.floor(safe / 3600);
+            const m = Math.floor((safe % 3600) / 60);
+            const s = safe % 60;
+            return [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
+        }
+
+        // ============================================================
+        // AUDIO, VIBRATION & SCREEN WAKE LOCK
+        // ============================================================
+        async function initAudio() {
+            try {
+                if (typeof Tone !== 'undefined') {
+                    await Tone.start();
+                    if (!synth) {
+                        synth = new Tone.Synth({
+                            oscillator: { type: 'square' },
+                            envelope: { attack: 0.01, decay: 0.15, sustain: 0.05, release: 0.2 }
+                        }).toDestination();
+                        synth.volume.value = -8;
+                    }
+                }
+            } catch {}
+        }
+
+        function startAlarmSound() {
+            if (!document.getElementById('optSound').checked) return;
+            stopAlarmSound();
+            const beep = () => {
+                try { if (synth) synth.triggerAttackRelease('C6', '16n'); } catch {}
+                try { if (navigator.vibrate) navigator.vibrate([220, 120, 220]); } catch {}
+            };
+            beep();
+            alarmInterval = setInterval(beep, 1600);
+        }
+
+        function stopAlarmSound() {
+            if (alarmInterval) { clearInterval(alarmInterval); alarmInterval = null; }
+            try { if (navigator.vibrate) navigator.vibrate(0); } catch {}
+        }
+
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLockSentinel = await navigator.wakeLock.request('screen');
+                }
+            } catch {}
+        }
+
+        function releaseWakeLock() {
+            try {
+                if (wakeLockSentinel) { wakeLockSentinel.release(); wakeLockSentinel = null; }
+            } catch {}
+        }
+
+        function requestFullscreenSafe() {
+            try {
+                if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch(() => {});
+                }
+            } catch {}
+        }
+
+        // ============================================================
+        // TIMER ENGINE
+        // ============================================================
+        async function startTimer() {
+            if (!getSavedPin()) {
+                showToast('Pehle apna Lock PIN set karein!', 'error');
+                openPinModal();
+                return;
+            }
+
+            const total = getSelectedSeconds();
+            if (total <= 0) {
+                showToast('Kam se kam 1 second set karein.', 'error');
+                return;
+            }
+
+            await initAudio();
+            await requestWakeLock();
+
+            currentTotalSeconds = total;
+            const endTime = Date.now() + (total * 1000);
+
+            if (document.getElementById('optStrict').checked) {
+                safeSet(STORAGE_KEYS.END_TIME, String(endTime));
+                safeSet(STORAGE_KEYS.TOTAL_SEC, String(total));
+            }
+
+            resumeTimerCountdown(endTime);
+            showToast('Focus Lock shuru ho gaya!', 'success');
+        }
+
+        function resumeTimerCountdown(endTime) {
+            document.getElementById('timerSetupView').classList.add('hidden');
+            document.getElementById('timerRunningView').classList.remove('hidden');
+            switchTab('timer');
+
+            const circumference = 2 * Math.PI * 96;
+            const ring = document.getElementById('progressRing');
+            const disp = document.getElementById('countdownDisplay');
+
+            const tick = () => {
+                const rem = (endTime - Date.now()) / 1000;
+                if (rem <= 0) {
+                    clearInterval(timerInterval);
+                    timerInterval = null;
+                    disp.textContent = '00:00:00';
+                    ring.style.strokeDashoffset = circumference;
+                    activateLockScreen(true);
+                    return;
+                }
+                disp.textContent = formatClock(rem);
+                const ratio = Math.min(1, Math.max(0, rem / currentTotalSeconds));
+                ring.style.strokeDashoffset = circumference * (1 - ratio);
+            };
+
+            tick();
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(tick, 250);
+        }
+
+        function triggerLockImmediately() {
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+            activateLockScreen(true);
+        }
+
+        // ============================================================
+        // CANCEL RUNNING TIMER (PIN PROTECTED)
+        // ============================================================
+        function openCancelModal() {
+            document.getElementById('cancelPinInput').value = '';
+            document.getElementById('cancelError').classList.add('hidden');
+            document.getElementById('cancelModal').classList.remove('hidden');
+        }
+
+        function closeCancelModal() {
+            document.getElementById('cancelModal').classList.add('hidden');
+        }
+
+        function confirmCancelTimer() {
+            const val = document.getElementById('cancelPinInput').value.trim();
+            const err = document.getElementById('cancelError');
+            if (val !== getSavedPin()) {
+                err.textContent = 'Galat PIN! Timer stop nahi hoga.';
+                err.classList.remove('hidden');
+                return;
+            }
+            if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+            safeRemove(STORAGE_KEYS.END_TIME);
+            safeRemove(STORAGE_KEYS.TOTAL_SEC);
+            releaseWakeLock();
+            closeCancelModal();
+            document.getElementById('timerRunningView').classList.add('hidden');
+            document.getElementById('timerSetupView').classList.remove('hidden');
+            showToast('Timer stop ho gaya.', 'info');
+        }
+
+        // ============================================================
+        // LOCK SCREEN OVERLAY & TACTILE PIN KEYPAD
+        // ============================================================
+        function activateLockScreen(playAlarm) {
+            enteredPinBuffer = '';
+            failedAttempts = 0;
+            escapeAttempts = 0;
+            document.getElementById('unlockErrorMsg').textContent = '';
+            updateAttemptsStats();
+            renderPinDots();
+
+            if (document.getElementById('optStrict').checked) {
+                safeSet(STORAGE_KEYS.LOCKED, 'true');
+                try {
+                    history.pushState({ locked: true }, '', location.href);
+                    history.pushState({ locked: true }, '', location.href);
+                } catch {}
+            }
+            safeRemove(STORAGE_KEYS.END_TIME);
+
+            document.getElementById('lockScreenOverlay').classList.remove('hidden');
+            requestFullscreenSafe();
+
+            if (playAlarm) startAlarmSound();
+        }
+
+        function renderPinDots() {
+            const savedLen = (getSavedPin() || '0000').length;
+            const totalDots = Math.max(savedLen, enteredPinBuffer.length);
+            const container = document.getElementById('pinDotsContainer');
+            let html = '';
+            for (let i = 0; i < totalDots; i++) {
+                const filled = i < enteredPinBuffer.length;
+                html += `<span class="w-3.5 h-3.5 rounded-full transition-all duration-150 ${filled ? 'bg-white scale-110' : 'bg-transparent border-2 border-zinc-600'}"></span>`;
+            }
+            container.innerHTML = html;
+        }
+
+        function keypadPress(digit) {
+            if (!isLockedState()) return;
+            const maxLen = Math.max(8, (getSavedPin() || '').length);
+            if (enteredPinBuffer.length >= maxLen) return;
+
+            enteredPinBuffer += digit;
+            document.getElementById('unlockErrorMsg').textContent = '';
+            renderPinDots();
+
+            try { if (navigator.vibrate) navigator.vibrate(15); } catch {}
+
+            if (enteredPinBuffer.length === (getSavedPin() || '').length) {
+                setTimeout(verifyEnteredPin, 120);
+            }
+        }
+
+        function keypadBackspace() {
+            if (!isLockedState() || enteredPinBuffer.length === 0) return;
+            enteredPinBuffer = enteredPinBuffer.slice(0, -1);
+            renderPinDots();
+            try { if (navigator.vibrate) navigator.vibrate(10); } catch {}
+        }
+
+        function verifyEnteredPin() {
+            if (!isLockedState()) return;
+            if (enteredPinBuffer.length === 0) {
+                triggerLockWarning('Pehle PIN enter karein.');
+                return;
+            }
+
+            if (enteredPinBuffer === getSavedPin()) {
+                stopAlarmSound();
+                releaseWakeLock();
+                safeRemove(STORAGE_KEYS.LOCKED);
+                safeRemove(STORAGE_KEYS.END_TIME);
+                safeRemove(STORAGE_KEYS.TOTAL_SEC);
+
+                try {
+                    if (document.fullscreenElement && document.exitFullscreen) {
+                        document.exitFullscreen().catch(() => {});
+                    }
+                } catch {}
+
+                if (currentTotalSeconds > 0) {
+                    addHistoryEntry(currentTotalSeconds);
+                    currentTotalSeconds = 0;
+                }
+
+                document.getElementById('lockScreenOverlay').classList.add('hidden');
+                document.getElementById('timerRunningView').classList.add('hidden');
+                document.getElementById('timerSetupView').classList.remove('hidden');
+                showToast('Phone Unlocked!', 'success');
+            } else {
+                failedAttempts++;
+                updateAttemptsStats();
+                enteredPinBuffer = '';
+                renderPinDots();
+                triggerLockWarning('Galat PIN! Dobara try karein.');
+                try { if (navigator.vibrate) navigator.vibrate([120, 70, 120]); } catch {}
+            }
+        }
+
+        function triggerLockWarning(message) {
+            const err = document.getElementById('unlockErrorMsg');
+            const box = document.getElementById('lockHeaderBox');
+            err.textContent = message;
+            box.classList.remove('animate-shake');
+            void box.offsetWidth;
+            box.classList.add('animate-shake');
+        }
+
+        function updateAttemptsStats() {
+            document.getElementById('attemptsStats').textContent = `Wrong: ${failedAttempts} • Escapes: ${escapeAttempts}`;
+        }
+
+        // ============================================================
+        // HISTORY STORAGE & RENDERING
+        // ============================================================
+        function getHistory() {
+            try {
+                const raw = safeGet(STORAGE_KEYS.HISTORY);
+                return raw ? JSON.parse(raw) : [];
+            } catch { return []; }
+        }
+
+        function addHistoryEntry(sec) {
+            const list = getHistory();
+            list.unshift({
+                id: Date.now(),
+                durationSec: sec,
+                completedAt: new Date().toLocaleString([], {
+                    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+                })
+            });
+            safeSet(STORAGE_KEYS.HISTORY, JSON.stringify(list.slice(0, 30)));
+            renderHistory();
+        }
+
+        function clearHistory() {
+            safeRemove(STORAGE_KEYS.HISTORY);
+            renderHistory();
+            showToast('History clear ho gayi.', 'info');
+        }
+
+        function renderHistory() {
+            const list = getHistory();
+            const container = document.getElementById('historyList');
+            document.getElementById('statTotalSessions').textContent = list.length;
+
+            const totalSecs = list.reduce((a, b) => a + (b.durationSec || 0), 0);
+            const mins = Math.round(totalSecs / 60);
+            document.getElementById('statTotalTime').textContent = mins > 0 ? `${mins}m` : `${totalSecs}s`;
+
+            if (list.length === 0) {
+                container.innerHTML = `
+                    <div class="p-8 rounded-3xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark text-center">
+                        <p class="text-sm font-bold">Abhi koi record nahi hai</p>
+                        <p class="text-xs text-zinc-500 mt-1">Pehla timer complete hone par yahan dikhega.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = list.map(item => `
+                <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-surface border border-zinc-200 dark:border-borderDark flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 dark:bg-mint/15 text-emerald-600 dark:text-mint flex items-center justify-center">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <p class="text-sm font-extrabold tabular-nums">${formatClock(item.durationSec)}</p>
+                            <p class="text-[11px] text-zinc-500">${item.completedAt}</p>
+                        </div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg bg-zinc-200/70 dark:bg-surface2 text-emerald-700 dark:text-mint text-[11px] font-bold">Unlocked</span>
+                </div>
+            `).join('');
+        }
+    </script>
+</body>
+</html>
